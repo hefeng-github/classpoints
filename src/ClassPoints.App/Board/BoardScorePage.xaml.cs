@@ -1062,9 +1062,31 @@ public sealed partial class BoardScorePage : Page
             return;
         }
 
+        // 优先用"点到的那个元素"往上找卡片 —— 这是精确的，和布局算式无关。
+        // 触屏一体机隔着一层保护膜点卡片边缘很常见，算出来的索引差一格
+        // 就是"记到别人头上"，代价比多点一下大得多。
+        if (CardOf(e.OriginalSource) is { } hit)
+        {
+            ToggleIndex(hit.Index);
+            e.Handled = true;
+            return;
+        }
+
         if (HitIndex(e.GetPosition(CardGrid)) is not int idx) return;
         ToggleIndex(idx);
         e.Handled = true;
+    }
+
+    /// <summary>从被点中的元素往上找它属于哪张卡（最多爬 8 层，卡片内部再深也不会超过）。</summary>
+    private static StudentCard? CardOf(object? source)
+    {
+        var node = source as DependencyObject;
+        for (var depth = 0; node is not null && depth < 8; depth++)
+        {
+            if (node is StudentCard card) return card;
+            node = VisualTreeHelper.GetParent(node);
+        }
+        return null;
     }
 
     private void OnPointerCaptureLost(object sender, PointerRoutedEventArgs e)
@@ -1146,10 +1168,15 @@ public sealed partial class BoardScorePage : Page
     /// <summary>矩形 → 行列区间 → 索引。不遍历 UI 树，48 张卡也只是几十次算术。</summary>
     private IEnumerable<int> IndicesIn(Rect r)
     {
-        var c0 = System.Math.Max(0, (int)(r.Left / (_cellW + Gap)));
-        var c1 = System.Math.Min(_columns - 1, (int)(r.Right / (_cellW + Gap)));
-        var r0 = System.Math.Max(0, (int)(r.Top / (_cellH + Gap)));
-        var r1 = System.Math.Max(0, (int)(r.Bottom / (_cellH + Gap)));
+        // 分母同 HitIndex：列距就是 _cellW（Gap 在单元格内部）；
+        // 行上限以前误写成 _columns - 1，行数多于列数时框选会漏掉下面几行。
+        var c0 = System.Math.Max(0, (int)(r.Left / _cellW));
+        var c1 = System.Math.Min(_columns - 1, (int)(r.Right / _cellW));
+        var r0 = System.Math.Max(0, (int)(r.Top / _cellH));
+        var r1 = System.Math.Max(r0, (int)(r.Bottom / _cellH));
+        var lastRow = _cards.Count == 0 ? 0 : (_cards.Count - 1) / _columns;
+        if (r1 > lastRow) r1 = lastRow;
+        if (c1 < c0) yield break;
 
         for (var row = r0; row <= r1; row++)
             for (var col = c0; col <= c1; col++)
@@ -1161,9 +1188,13 @@ public sealed partial class BoardScorePage : Page
 
     private int? HitIndex(Point p)
     {
-        if (_cards.Count == 0) return null;
-        var col = (int)(p.X / (_cellW + Gap));
-        var row = (int)(p.Y / (_cellH + Gap));
+        if (_cards.Count == 0 || _cellW <= 0 || _cellH <= 0) return null;
+        // 关键是分母：Gap 不是"列与列之间的空隙"，而是**卡片右边/下边那条 Margin**，
+        // 列宽本身就是 _cellW（见 LayoutCards）。以前按 _cellW + Gap 算，列号会一路偏小 ——
+        // 第 k 列最左边 k×10px 被算成上一列，越靠右错得越多：这正是"点了这个、选中那个"。
+        var col = (int)System.Math.Floor(p.X / _cellW);
+        var row = (int)System.Math.Floor(p.Y / _cellH);
+        if (p.X < 0 || p.Y < 0) return null;
         if (col < 0 || col >= _columns || row < 0) return null;
         var idx = row * _columns + col;
         return idx >= 0 && idx < _cards.Count ? idx : null;
@@ -1248,7 +1279,7 @@ public sealed partial class BoardScorePage : Page
         for (var i = 0; i < _cards.Count; i++)
         {
             var row = i / _columns;
-            var cardTop = row * (_cellH + Gap);
+            var cardTop = row * _cellH;
             if (cardTop + _cellH >= top && cardTop <= visibleBottom) _selected.Add(i);
         }
 
