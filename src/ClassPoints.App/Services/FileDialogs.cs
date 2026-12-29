@@ -14,6 +14,7 @@ public sealed record FileFilter(string Label, string[] Patterns)
     public static FileFilter Config => new("班级积分配置包", ["*.cpcfg"]);
     public static FileFilter Text => new("文本文件", ["*.txt"]);
     public static FileFilter Image => new("图片文件", ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"]);
+    public static FileFilter OcrSheet => new("成绩单（PDF 或图片）", ["*.pdf", "*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"]);
 }
 
 /// <summary>

@@ -23,6 +23,9 @@ public sealed partial class DeskMiscPage : Page
     private string? _importFileName;
     private string? _importNoteLabel;
     private bool _applying;
+    private bool _loadingEngine;
+    private bool _recognizing;
+    private string? _lastSourceLabel;
 
     public DeskMiscPage()
     {
@@ -37,6 +40,7 @@ public sealed partial class DeskMiscPage : Page
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
         UpdateConvertParamVisibility();
+        RefreshEngineBoxAndStatus();
         RenderOcrRows();
 
         // 验收通道（只在 CP_SNAP 截图时读取，正常双击运行永远不进）
@@ -50,6 +54,50 @@ public sealed partial class DeskMiscPage : Page
             if (!string.IsNullOrWhiteSpace(sheet) && File.Exists(sheet))
                 LoadImportGrid(sheet);
         }
+    }
+
+    private void RefreshEngineBoxAndStatus()
+    {
+        _loadingEngine = true;
+        var kind = SheetRecognitionService.CurrentEngine;
+        OcrEngineBox.SelectedIndex = kind switch
+        {
+            ClassPoints.Data.Ocr.CloudOcrEngineKind.BaiduHandwriting => 1,
+            ClassPoints.Data.Ocr.CloudOcrEngineKind.LocalOffline => 2,
+            _ => 0,
+        };
+        _loadingEngine = false;
+        RefreshEngineStatusText();
+    }
+
+    private void RefreshEngineStatusText()
+    {
+        var kind = SheetRecognitionService.CurrentEngine;
+        var hasKeys = SheetRecognitionService.LoadKeys() is not null;
+        OcrEngineStatusText.Text = kind == ClassPoints.Data.Ocr.CloudOcrEngineKind.LocalOffline
+            ? "本机离线识别不联网、不耗任何云端额度；但 Windows 自带 OCR 只认工整楷体，连笔草书基本认不出。"
+            : (hasKeys
+                ? "已配置百度密钥（DPAPI 加密存本机）。识别图片会上传到百度云处理，没开通后付费则只用免费额度、不扣费。"
+                : "还没配置百度 API Key / Secret Key。点「识别服务设置…」填一次就能用云端识别。");
+    }
+
+    private void OnOcrEngineChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loadingEngine || OcrEngineBox is null) return;
+        SheetRecognitionService.CurrentEngine = ((OcrEngineBox.SelectedItem as ComboBoxItem)?.Tag as string) switch
+        {
+            "handwriting" => ClassPoints.Data.Ocr.CloudOcrEngineKind.BaiduHandwriting,
+            "local" => ClassPoints.Data.Ocr.CloudOcrEngineKind.LocalOffline,
+            _ => ClassPoints.Data.Ocr.CloudOcrEngineKind.PaddleVl,
+        };
+        RefreshEngineStatusText();
+    }
+
+    private async void OnOcrSettingsClick(object sender, RoutedEventArgs e)
+    {
+        if (XamlRoot is null) return;
+        await OcrKeysDialog.ShowAsync(XamlRoot);
+        RefreshEngineBoxAndStatus();
     }
 
     // ================= 手写成绩单转加分表格 =================
@@ -95,41 +143,160 @@ public sealed partial class DeskMiscPage : Page
 
     private async void OnOcrPickClick(object sender, RoutedEventArgs e)
     {
-        var path = FileDialogs.Open("选择手写成绩单照片 / 截图", FileFilter.Image);
+        var path = FileDialogs.Open("选择手写成绩单（支持 PDF 或照片）", FileFilter.OcrSheet);
         if (path is not null) await RunOcrFileAsync(path);
     }
 
     private async void OnOcrPasteClick(object sender, RoutedEventArgs e)
     {
-        var hintBefore = "识别中…";
-        OcrHintText.Text = hintBefore;
-        try
-        {
-            var outcome = await HandwritingOcr.RecognizeClipboardAsync();
-            ApplyOcrOutcome(outcome, "剪贴板图片");
-        }
-        catch (Exception ex)
-        {
-            Services.LogError("ocr-clipboard", ex);
-            OcrHintText.Text = "剪贴板识别失败：" + ex.Message;
-            Shell?.Toast("没能识别剪贴板图片：" + ex.Message, 6);
-        }
+        if (_recognizing) return;
+        await RunRecognizePipelineAsync(
+            (progress, ct) => SheetRecognitionService.FromClipboardAsync(
+                CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct),
+            "剪贴板成绩单");
     }
 
     private async Task RunOcrFileAsync(string path)
     {
-        OcrHintText.Text = "正在识别 " + Path.GetFileName(path) + " …";
+        if (_recognizing) return;
+        _lastSourceLabel = path;
+        await RunRecognizePipelineAsync(
+            (progress, ct) => SheetRecognitionService.FromFileAsync(
+                path, CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct),
+            System.IO.Path.GetFileNameWithoutExtension(path));
+    }
+
+    private async Task RunRecognizePipelineAsync(
+        Func<IProgress<string>, CancellationToken, Task<RecognizedSheet>> work,
+        string fallbackExamName)
+    {
+        _recognizing = true;
+        OcrProgressPanel.Visibility = Visibility.Visible;
+        var progress = new Progress<string>(s => DispatcherQueue.TryEnqueue(() => OcrStatusText.Text = s));
         try
         {
-            var outcome = await HandwritingOcr.RecognizeFileAsync(path);
-            ApplyOcrOutcome(outcome, Path.GetFileName(path));
+            RecognizedSheet sheet;
+            try
+            {
+                sheet = await work(progress, CancellationToken.None);
+            }
+            catch (OcrKeysMissingException)
+            {
+                OcrProgressPanel.Visibility = Visibility.Collapsed;
+                if (XamlRoot is null || !await OcrKeysDialog.ShowAsync(XamlRoot))
+                    return;
+                RefreshEngineBoxAndStatus();
+                if (SheetRecognitionService.CurrentEngine == ClassPoints.Data.Ocr.CloudOcrEngineKind.LocalOffline)
+                    return;
+                OcrProgressPanel.Visibility = Visibility.Visible;
+                sheet = await work(progress, CancellationToken.None);
+            }
+
+            ApplyRecognizedSheet(sheet);
+            await OpenReviewAndImportAsync(sheet, fallbackExamName);
         }
         catch (Exception ex)
         {
-            Services.LogError("ocr-file", ex);
+            Services.LogError("cloud-ocr", ex);
             OcrHintText.Text = "识别失败：" + ex.Message;
-            Shell?.Toast("识别失败：" + ex.Message, 6);
+            Shell?.Toast("识别失败：" + ex.Message, 9);
         }
+        finally
+        {
+            try
+            {
+                if (OcrProgressPanel.IsLoaded) OcrProgressPanel.Visibility = Visibility.Collapsed;
+            }
+            catch { /* 窗口正在退出时不触碰已卸载的可视树 */ }
+            _recognizing = false;
+        }
+    }
+
+    private void ApplyRecognizedSheet(RecognizedSheet sheet)
+    {
+        _ocrRows = new List<HandwrittenRow>(sheet.Rows);
+        OcrHintText.Text = $"已用 {sheet.EngineLabel} 识别出 {_ocrRows.Count} 行；核对窗口若点了取消，结果也留在下方预览。";
+        RenderOcrRows();
+        RefreshEngineStatusText();
+    }
+
+    private async Task OpenReviewAndImportAsync(RecognizedSheet sheet, string fallbackExamName)
+    {
+        if (XamlRoot is null) return;
+        var review = new HandwrittenReviewDialog(
+            XamlRoot, sheet, CurrentMode,
+            ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value,
+            fallbackExamName);
+
+        // 截图验收通道：把核对弹窗单独渲染成图片后关闭，绝不写库
+        if (Environment.GetEnvironmentVariable("CP_SNAP") is { Length: > 0 } snapDir)
+        {
+            var showTask = review.ShowAsync();
+            await Task.Delay(1500);
+            await Snapshot.SaveAsync(review.Dialog, System.IO.Path.Combine(snapDir, "dialog-review.png"));
+            review.SwitchToBonusForSnapshot();
+            await Task.Delay(400);
+            await Snapshot.SaveAsync(review.Dialog, System.IO.Path.Combine(snapDir, "dialog-review-bonus.png"));
+            try { review.Dialog.Hide(); } catch { /* 已关闭 */ }
+            await showTask;
+            await File.WriteAllTextAsync(System.IO.Path.Combine(snapDir, "dialog-review.done"), "done");
+            return;
+        }
+
+        var outcome = await review.ShowAsync();
+        if (outcome is null)
+        {
+            Shell?.Toast("已取消导入，识别结果留在下方预览，可继续改或导出加分 Excel", 5);
+            return;
+        }
+
+        try
+        {
+            if (outcome.ImportAsExam)
+            {
+                var rows = outcome.Items
+                    .Select(i => (i.Student.Id, i.Score, false))
+                    .ToList();
+                var result = Services.Exams.ImportScores(
+                    Services.CurrentPeriod.Id, outcome.ExamName, outcome.FullScore,
+                    outcome.ExamDate, rows, _lastSourceLabel);
+                Services.Audit.Add("exam.import", null, result.ExamId,
+                    $"{outcome.ExamName}（手写识别核对导入）：写入 {result.Written} 人");
+                Services.Session.Touch();
+                Shell?.Toast(
+                    $"已导入「{outcome.ExamName}」{result.Written} 人的成绩到本周期「考试与总评」，可在那里改满分或删除",
+                    7);
+            }
+            else
+            {
+                ApplyReviewedBonusDirectly(outcome.Items, outcome.BonusLabel);
+            }
+        }
+        catch (Exception ex)
+        {
+            Services.LogError("review-import", ex);
+            Shell?.Toast("导入失败：" + ex.Message, 8);
+        }
+    }
+
+    private void ApplyReviewedBonusDirectly(List<ReviewImportItem> items, string label)
+    {
+        if (items.Count == 0)
+        {
+            Shell?.Toast("勾选的行没有可入账的加减分");
+            return;
+        }
+        var total = items.Sum(x => x.Delta);
+        var lines = items.Select(m =>
+        {
+            var r = new Rule { Id = "", Label = label, Delta = m.Delta };
+            return new AwardLine(m.Student.Id, r, m.Delta, ForceOverCap: true, $"手写成绩单核对（原分 {m.Score:0.#}）");
+        }).ToList();
+        var outcome = Services.Entries.ApplyBatch(lines, Services.Operator, "desk.misc", Services.CurrentPeriod.Id);
+        Services.Audit.Add("points.import", null, outcome.BatchId,
+            $"{label}（手写识别核对导入）：{outcome.Count} 人，合计 {outcome.Total}");
+        Shell?.Toast($"已入账 {outcome.Count} 人（合计 {(outcome.Total >= 0 ? "+" : "")}{outcome.Total} 分）到「{Services.PeriodName}」，需要改动可到「明细」撤销", 8);
+        Services.Session.Touch();
     }
 
     private void ApplyOcrOutcome(OcrOutcome outcome, string sourceLabel)

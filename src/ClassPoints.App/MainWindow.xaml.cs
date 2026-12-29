@@ -143,6 +143,7 @@ public sealed partial class MainWindow : Window
 
     private async void RunSnapshots(string dir)
     {
+        var startedAt = DateTime.Now;
         try
         {
             await Task.Delay(1200);
@@ -270,6 +271,14 @@ public sealed partial class MainWindow : Window
             // 退出前先离开打印页：WebView2 还活着时直接 Exit 会在终结器里崩。
             App.Desk?.Navigate(AppNav.Score);
             await Task.Delay(400);
+
+            // 云端 OCR 核对弹窗验收：单独渲染到 dialog-review.png，写完即可退出（不写库）
+            if (!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("CP_SNAP_OCR_IMAGE")))
+            {
+                var reviewShot = Path.Combine(dir, "dialog-review.done");
+                for (var i = 0; i < 160 && !(File.Exists(reviewShot) && File.GetLastWriteTime(reviewShot) >= startedAt); i++)
+                    await Task.Delay(500);
+            }
 
             Services.Log("快照完成");
             Application.Current.Exit();

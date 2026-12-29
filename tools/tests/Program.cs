@@ -100,6 +100,7 @@ internal static class Program
         DataPathTests.Run(Check);
         Section("页面顺序 / 手写成绩单转加分 / 表格加平时分 / 跨周期成绩隔离");
         BonusAndOrderTests.Run(Check);
+        CloudOcrParserTests.Run(Check);
         Section("设备特征码");
         FingerprintTests.Run(Check);
         Section("版本与更新");

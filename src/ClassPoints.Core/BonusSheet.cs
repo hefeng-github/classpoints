@@ -34,10 +34,18 @@ public sealed class HandwrittenRow
     public ScoreMatchKind Kind { get; set; }
     public IReadOnlyList<Student> Candidates { get; set; } = Array.Empty<Student>();
 
+    /// <summary>按花名册近似纠正后匹配上的（例如识别「王云旋」→名单「王云璇」），界面需提醒人工核对。</summary>
+    public bool IsFuzzyMatched { get; set; }
+
+    /// <summary>本次识别里同一学生重复出现的后面几行（默认不勾选，防止重复入账）。</summary>
+    public bool IsDuplicateOfEarlier { get; set; }
+
     public string DisplayScore => Score is double v ? v.ToString("0.#") : RawScoreText;
 
     public void ApplyMatch(IReadOnlyList<Student> activeStudents)
     {
+        IsFuzzyMatched = false;
+        IsDuplicateOfEarlier = false;
         var key = NameNormalizer.NormalizeKey(RawName);
         var hits = activeStudents
             .Where(s => s.Active && s.DeletedAt is null && NameNormalizer.NormalizeKey(s.Name) == key)

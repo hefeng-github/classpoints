@@ -83,6 +83,13 @@ public sealed class AppSettings(Database db)
         set => db.SetSetting("nav_order", value);
     }
 
+    /// <summary>手写成绩单识别引擎（本机偏好，不同步）：paddle-vl / handwriting / local。</summary>
+    public string OcrEngine
+    {
+        get => db.GetSetting("ocr_engine") ?? "paddle-vl";
+        set => db.SetSetting("ocr_engine", value);
+    }
+
     /// <summary>
     /// 教室布局：排 × 组 × 每组座位。
     ///

@@ -14,24 +14,51 @@
                            Style="{StaticResource DeskSecondaryText}" />
             </StackPanel>
 
-            <!-- ===== 一、手写成绩单转加分表格 ===== -->
+            <!-- ===== 一、手写成绩单识别导入（先核对再入库） ===== -->
             <Border Style="{StaticResource DeskCardBorder}">
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="12">
                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="手写成绩单转加分表格" Style="{StaticResource DeskH2Text}" />
+                            <TextBlock Text="手写成绩单识别导入" Style="{StaticResource DeskH2Text}" />
                             <TextBlock x:Name="OcrHintText"
-                                       Text="Windows 自带离线识别，照片不出本机；支持单栏或左右两栏的「姓名 + 分数 / 加减分」。"
+                                       Text="一键识别 PDF 或照片，先弹核对窗口人工检查修正再入库；点取消则只留在下方预览，可导出加分 Excel。"
                                        Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
                                     HorizontalAlignment="Right" VerticalAlignment="Center">
-                            <Button Content="粘贴图片识别" Style="{StaticResource DeskButton}"
+                            <Button Content="粘贴识别…" Style="{StaticResource DeskButton}"
                                     Click="OnOcrPasteClick" />
-                            <Button Content="选择图片识别…" Style="{StaticResource DeskPrimaryButton}"
+                            <Button Content="一键识别导入（PDF/图片）…" Style="{StaticResource DeskPrimaryButton}"
                                     Click="OnOcrPickClick" />
                         </StackPanel>
                     </Grid>
+
+                    <!-- 识别服务：引擎选择 + 服务设置 -->
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <StackPanel Spacing="8">
+                            <StackPanel Orientation="Horizontal" Spacing="10">
+                                <TextBlock Text="识别引擎" Style="{StaticResource DeskBodyText}" VerticalAlignment="Center" />
+                                <ComboBox x:Name="OcrEngineBox" MinWidth="310" VerticalAlignment="Center"
+                                          SelectionChanged="OnOcrEngineChanged">
+                                    <ComboBoxItem Content="云端 PaddleOCR-VL（最准，连笔草书也能认，送 200 页）" Tag="paddle-vl" />
+                                    <ComboBoxItem Content="云端手写文字识别（免费 1000 次/月，工整手写可用）" Tag="handwriting" />
+                                    <ComboBoxItem Content="本机离线识别（免费不联网，仅限工整楷体）" Tag="local" />
+                                </ComboBox>
+                                <Button Content="识别服务设置…" Style="{StaticResource DeskButton}" Height="32"
+                                        VerticalAlignment="Center" Click="OnOcrSettingsClick" />
+                            </StackPanel>
+                            <TextBlock x:Name="OcrEngineStatusText"
+                                       Text="云端识别会把成绩单图片传给百度处理，照片不出内网有顾虑就选「本机离线」。"
+                                       Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel x:Name="OcrProgressPanel" Orientation="Horizontal" Spacing="10"
+                                Visibility="Collapsed" VerticalAlignment="Center">
+                        <ProgressRing IsActive="True" Width="24" Height="24" />
+                        <TextBlock x:Name="OcrStatusText" Style="{StaticResource DeskBodyText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </StackPanel>
 
                     <!-- 换算规则 -->
                     <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
