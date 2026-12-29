@@ -48,7 +48,7 @@
                         <StackPanel Grid.Column="2" Spacing="2">
                             <TextBlock x:Name="TotalPointsText" FontFamily="{StaticResource NumberFont}"
                                        FontSize="26" FontWeight="SemiBold" />
-                            <TextBlock Text="累计（总评口径）" Style="{StaticResource DeskSecondaryText}" />
+                            <TextBlock Text="本期总积分" Style="{StaticResource DeskSecondaryText}" />
                         </StackPanel>
                         <StackPanel Grid.Column="3" Spacing="2">
                             <TextBlock x:Name="PeriodIndexText" FontFamily="{StaticResource NumberFont}"
@@ -59,7 +59,7 @@
 
                     <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="14">
                         <TextBlock Style="{StaticResource DeskSecondaryText}"
-                                   Text="「本周期」只算这一轮，「累计」把历次周期加起来 —— 两个数不一样，都对。" />
+                                   Text="榜单、总评和考试列表都只算当前周期；上一周期的分数与成绩单在下方「历史周期」里查看或导出。" />
                     </Border>
                 </StackPanel>
             </Border>
@@ -69,7 +69,7 @@
                 <StackPanel Spacing="12">
                     <TextBlock Text="开新周期" Style="{StaticResource DeskH2Text}" />
                     <TextBlock Style="{StaticResource DeskSecondaryText}"
-                               Text="用于「这一轮评比结束了」。旧周期整包归档（Excel + 数据库副本），新周期按序号自动命名，成绩和名单都保留。" />
+                               Text="用于「这一轮评比结束了」。旧周期整包归档（Excel + 数据库副本），新周期从 0 开始；旧成绩单在下方「历史周期」里可查可导，名单保留。" />
                     <Button Content="开始新周期…" Style="{StaticResource DeskPrimaryButton}"
                             HorizontalAlignment="Left" Height="34" Click="OnResetPeriod" />
                     <TextBlock x:Name="ResetHint" Style="{StaticResource DeskSecondaryText}" />

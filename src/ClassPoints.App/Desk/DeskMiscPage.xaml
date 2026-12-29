@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="ClassPoints.App.Desk.DeskMiscPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:ClassPoints.App.Controls">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,24,28">
+        <StackPanel Spacing="16">
+
+            <StackPanel Spacing="4">
+                <TextBlock Text="杂项" Style="{StaticResource DeskH1Text}" />
+                <TextBlock Text="手写成绩单转成加分表格，或把表格里的加减分批量记入本周期平时分。"
+                           Style="{StaticResource DeskSecondaryText}" />
+            </StackPanel>
+
+            <!-- ===== 一、手写成绩单转加分表格 ===== -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="手写成绩单转加分表格" Style="{StaticResource DeskH2Text}" />
+                            <TextBlock x:Name="OcrHintText"
+                                       Text="Windows 自带离线识别，照片不出本机；支持单栏或左右两栏的「姓名 + 分数 / 加减分」。"
+                                       Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="粘贴图片识别" Style="{StaticResource DeskButton}"
+                                    Click="OnOcrPasteClick" />
+                            <Button Content="选择图片识别…" Style="{StaticResource DeskPrimaryButton}"
+                                    Click="OnOcrPickClick" />
+                        </StackPanel>
+                    </Grid>
+
+                    <!-- 换算规则 -->
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <StackPanel Spacing="10">
+                            <StackPanel Orientation="Horizontal" Spacing="12">
+                                <TextBlock Text="分值换算" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" />
+                                <ComboBox x:Name="ConvertModeBox" MinWidth="190"
+                                          VerticalAlignment="Center" SelectedIndex="0"
+                                          SelectionChanged="OnConvertChanged">
+                                    <ComboBoxItem Content="数字直接作加减分" Tag="0" />
+                                    <ComboBoxItem Content="分数达到分数线加分" Tag="1" />
+                                    <ComboBoxItem Content="每满 N 分加 1 分" Tag="2" />
+                                </ComboBox>
+                            </StackPanel>
+                            <StackPanel x:Name="ConvertParamsPanel" Orientation="Horizontal" Spacing="16">
+                                <controls:NumberInput x:Name="ThresholdBox" Header="分数线（≥ 加分）"
+                                                      Value="60" Minimum="-10000" Maximum="100000" BoxWidth="96" />
+                                <controls:NumberInput x:Name="ThresholdDeltaBox" Header="达标加几分"
+                                                      Value="5" Minimum="-1000" Maximum="1000" BoxWidth="96" />
+                                <controls:NumberInput x:Name="PerPointsBox" Header="每满多少分加 1 分"
+                                                      Value="10" Minimum="1" Maximum="100000" BoxWidth="96" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <StackPanel x:Name="OcrToolbar" Orientation="Horizontal" Spacing="10"
+                                Visibility="Collapsed" HorizontalAlignment="Stretch">
+                        <TextBlock x:Name="OcrSummaryText" Style="{StaticResource DeskBodyText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                        <StackPanel Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right"
+                                    Margin="16,0,0,0" VerticalAlignment="Center">
+                            <Button Content="重新匹配姓名" Style="{StaticResource DeskButton}" Height="30"
+                                    Click="OnRematchClick" />
+                            <Button Content="只勾已匹配" Style="{StaticResource DeskButton}" Height="30"
+                                    Click="OnSelectMatchedClick" />
+                            <Button Content="手动加一行" Style="{StaticResource DeskButton}" Height="30"
+                                    Click="OnAddRowClick" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <StackPanel x:Name="OcrPreviewHeader" Visibility="Collapsed">
+                        <Grid ColumnSpacing="8" Padding="6,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="48" />
+                                <ColumnDefinition Width="160" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="86" />
+                                <ColumnDefinition Width="156" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="勾选" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="1" Text="姓名（可改后重新匹配）" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="2" Text="匹配情况" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="3" Text="原分数" Style="{StaticResource DeskColumnHeader}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="4" Text="加减分" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="5" Text="" Style="{StaticResource DeskColumnHeader}" />
+                        </Grid>
+                    </StackPanel>
+
+                    <ScrollViewer MaxHeight="340" VerticalScrollBarVisibility="Auto">
+                        <StackPanel x:Name="OcrRowsPanel" Spacing="2" />
+                    </ScrollViewer>
+
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <Button x:Name="ExportBonusButton" Content="导出加分表格 Excel…"
+                                Style="{StaticResource DeskPrimaryButton}" Click="OnExportBonusClick" />
+                        <Button x:Name="ApplyOcrButton" Content="把勾选行直接加到平时分"
+                                Style="{StaticResource DeskButton}" Click="OnApplyOcrClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- ===== 二、导入表格加平时分 ===== -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="12">
+                    <Grid ColumnSpacing="12">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock Text="导入表格加平时分" Style="{StaticResource DeskH2Text}" />
+                            <TextBlock Text="Excel / CSV 需有「姓名」和「加减分（或分值）」列；正数加分、负数扣分，记入当前周期。"
+                                       Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
+                                    HorizontalAlignment="Right" VerticalAlignment="Center">
+                            <Button Content="下载填写模板" Style="{StaticResource DeskButton}"
+                                    Click="OnTemplateClick" />
+                            <Button Content="选择表格导入…" Style="{StaticResource DeskPrimaryButton}"
+                                    Click="OnPickBonusSheetClick" />
+                        </StackPanel>
+                    </Grid>
+
+                    <StackPanel x:Name="ImportArea" Spacing="10" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <ComboBox x:Name="ImportNameColBox" Header="姓名列" Width="170"
+                                      DisplayMemberPath="Display" SelectionChanged="OnImportColumnChanged" />
+                            <ComboBox x:Name="ImportDeltaColBox" Header="分值列" Width="170"
+                                      DisplayMemberPath="Display" SelectionChanged="OnImportColumnChanged" />
+                            <TextBox x:Name="ImportLabelBox" Header="加分名称（写进明细）" Text="平时分" Width="190" />
+                        </StackPanel>
+
+                        <TextBlock x:Name="ImportSummaryText" Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+
+                        <Grid ColumnSpacing="10" Padding="6,0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="48" />
+                                <ColumnDefinition Width="150" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="90" />
+                                <ColumnDefinition Width="200" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="勾选" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="1" Text="姓名" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="2" Text="匹配情况" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="3" Text="加减分" Style="{StaticResource DeskColumnHeader}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="4" Text="备注" Style="{StaticResource DeskColumnHeader}" />
+                        </Grid>
+
+                        <ScrollViewer MaxHeight="300" VerticalScrollBarVisibility="Auto">
+                            <StackPanel x:Name="ImportRowsPanel" Spacing="2" />
+                        </ScrollViewer>
+
+                        <StackPanel Orientation="Horizontal" Spacing="10">
+                            <Button Content="把勾选行加到本周期" Style="{StaticResource DeskPrimaryButton}"
+                                    Click="OnApplyImportClick" />
+                            <Button Content="关闭预览" Style="{StaticResource DeskButton}"
+                                    Click="OnCloseImportClick" />
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

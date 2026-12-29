@@ -1,3 +1,5 @@
+using ClassPoints.Core;
+
 namespace ClassPoints.App.Services;
 
 /// <summary>
@@ -23,9 +25,12 @@ public static class AppNav
     public const int Periods = 7;
     public const int Settings = 8;
     public const int Seats = 9;
-    public const int Count = 10;
 
-    /// <summary>导航条上的文案。两端共用一份，避免"大屏叫明细、电脑叫记录"。</summary>
+    /// <summary>杂项页：手写成绩单转加分表格、导入表格加平时分。序号追加在末尾，旧序号一个不动。</summary>
+    public const int Misc = 10;
+    public const int Count = 11;
+
+    /// <summary>导航条上的文案与默认顺序。两端共用一份，避免"大屏叫明细、电脑叫记录"。</summary>
     public static readonly (int Index, string Title, string Glyph)[] Items =
     [
         (Score, "记分台", "\uE710"),
@@ -37,6 +42,7 @@ public static class AppNav
         (Seats, "座位", "\uE80A"),
         (Exams, "考试与总评", "\uE9D9"),
         (Periods, "周期", "\uE81C"),
+        (Misc, "杂项", "\uE7B8"),
         (Settings, "设置", "\uE713"),
     ];
 
@@ -45,20 +51,30 @@ public static class AppNav
     ///
     /// 座位关闭时整项不出现 —— 不是"灰掉"，是根本不存在：没有这一项、没有提示、
     /// 没有"未启用"的字样。一个用不上的功能占着一格，只会让人多问一句这是什么。
+    /// 顺序可由 <paramref name="navOrder"/> 调整（本机设置，不同步）；空则用默认顺序。
     /// </summary>
-    public static IReadOnlyList<(int Index, string Title, string Glyph)> ForDisplay(bool seatsEnabled) =>
-        Items.Where(i => i.Index != Seats || seatsEnabled).ToList();
+    public static IReadOnlyList<(int Index, string Title, string Glyph)> ForDisplay(
+        bool seatsEnabled, string? navOrder = null)
+    {
+        var visible = Items.Where(i => i.Index != Seats || seatsEnabled).ToList();
+        if (string.IsNullOrWhiteSpace(navOrder)) return visible;
+
+        var byIndex = visible.ToDictionary(i => i.Index);
+        return PageOrder.Apply(visible.Select(i => i.Index), navOrder)
+            .Select(id => byIndex[id])
+            .ToList();
+    }
 
     /// <summary>会改数据的页面：没认人时进去会先弹认人。看板、查分、明细永远可看。</summary>
     public static bool NeedsIdentity(int index) =>
-        index is Score or Counters or Students or Seats or Exams or Periods or Settings;
+        index is Score or Counters or Students or Seats or Exams or Periods or Settings or Misc;
 
     /// <summary>
     /// 管理类页面：改名单、改分值、定口径、开周期、改设置。
     /// 班委的卡能记分，但进不来这些页 —— 和云端「班委令牌一律 403」是同一条规则，
     /// 不能只靠"按钮藏起来"（大屏是公开设备，谁都能点）。
-    /// 座位会写 seat_no、改教室布局，所以和名单同一档。
+    /// 座位会写 seat_no、改教室布局，杂项会批量加平时分，所以和名单同一档。
     /// </summary>
     public static bool NeedsAdmin(int index) =>
-        index is Students or Seats or Exams or Periods or Settings;
+        index is Students or Seats or Exams or Periods or Settings or Misc;
 }

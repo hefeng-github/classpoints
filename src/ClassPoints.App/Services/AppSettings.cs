@@ -74,6 +74,16 @@ public sealed class AppSettings(Database db)
     }
 
     /// <summary>
+    /// 侧栏顺序（逗号分隔的页序号）。只存本机、不同步、不动 user_version：
+    /// 旧版客户端忽略这个键，仍按原顺序显示。
+    /// </summary>
+    public string NavOrder
+    {
+        get => db.GetSetting("nav_order") ?? "";
+        set => db.SetSetting("nav_order", value);
+    }
+
+    /// <summary>
     /// 教室布局：排 × 组 × 每组座位。
     ///
     /// 老库里只有 seat_rows / seat_cols 两个数（v1.3 之前「座位布局」留下的），

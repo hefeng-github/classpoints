@@ -39,10 +39,7 @@ public sealed class ExamRepository(Database db)
 
     /// <summary>
     /// 本机录入过的全部考试，不分周期。
-    ///
-    /// 考试与总评页必须列全部场次（旧周期也要能删、能查）：
-    /// 只列当前周期的话，开过一次新周期之后，成绩卡片会说"还没有成绩"，
-    /// 而下面的排名预览却仍然把这些考试算进去了。
+    /// 当前周期的考试列表用 <see cref="ListExams"/>；这个只给「历史周期成绩」折叠区和诊断用。
     /// </summary>
     public List<Exam> ListAllExams()
     {
@@ -151,18 +148,19 @@ public sealed class ExamRepository(Database db)
         using var conn = db.Open();
         using var tx = conn.BeginTransaction();
 
-        // 同名即同一场：总评把全部场次一起算，若按周期各存一份，
-        // 新学期重导同一张成绩单就会变成两场，权重和分数都被算两遍。
+        // 同名只在**同一周期**里算同一场（重导是修数据）；跨周期同名就是新的一场！
+        // 以前只按 name 全局匹配，新周期再导「期中考试」会把上一周期的成绩单覆盖掉，
+        // 而且 exam 行的 period_id 还停在旧周期，新周期列表和总评里反而看不到这次导入。
         var existing = Database.ScalarTx(conn, tx,
-            "SELECT id FROM exams WHERE name = $n ORDER BY imported_at LIMIT 1",
-            ("$n", examName));
+            "SELECT id FROM exams WHERE name = $n AND period_id = $p ORDER BY imported_at LIMIT 1",
+            ("$n", examName), ("$p", periodId));
         if (existing is string existId)
         {
             exam.Id = existId;
             Database.Exec(conn, tx, "DELETE FROM exam_scores WHERE exam_id = $e", ("$e", exam.Id));
             Database.Exec(conn, tx,
-                "UPDATE exams SET full_score = $f, exam_date = $d, imported_at = $at, source_file = $src WHERE id = $id",
-                ("$id", exam.Id), ("$f", exam.FullScore), ("$d", examDate), ("$at", now), ("$src", sourceFile));
+                "UPDATE exams SET period_id = $p, full_score = $f, exam_date = $d, imported_at = $at, source_file = $src WHERE id = $id",
+                ("$id", exam.Id), ("$p", periodId), ("$f", exam.FullScore), ("$d", examDate), ("$at", now), ("$src", sourceFile));
         }
         else
         {

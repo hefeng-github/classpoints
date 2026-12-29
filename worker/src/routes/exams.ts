@@ -61,6 +61,7 @@ export async function upsertExam(env: Env, request: Request): Promise<Response> 
       `INSERT INTO exams (id, class_id, period_id, name, full_score, exam_date, imported_at, source_file, deleted_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)
        ON CONFLICT(id) DO UPDATE SET
+         period_id = excluded.period_id,
          name = excluded.name, full_score = excluded.full_score, exam_date = excluded.exam_date,
          imported_at = excluded.imported_at, source_file = excluded.source_file, deleted_at = NULL
        WHERE exams.class_id = excluded.class_id`,

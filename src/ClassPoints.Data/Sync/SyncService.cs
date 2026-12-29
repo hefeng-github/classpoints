@@ -1122,7 +1122,8 @@ public sealed class SyncService(Database db, SyncOutbox outbox, SyncStore? store
                 INSERT INTO exams (id, period_id, name, full_score, exam_date, imported_at, source_file)
                 VALUES ($id, $period, $name, $full, $date, $imported, $src)
                 ON CONFLICT(id) DO UPDATE SET
-                  name = excluded.name, full_score = excluded.full_score, exam_date = excluded.exam_date,
+                  period_id = excluded.period_id, name = excluded.name, full_score = excluded.full_score,
+                  exam_date = excluded.exam_date,
                   imported_at = excluded.imported_at, source_file = excluded.source_file
                 """,
                 ("$id", S(o, "id")), ("$period", S(o, "period_id")), ("$name", S(o, "name")),

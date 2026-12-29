@@ -33,7 +33,7 @@ public sealed partial class DeskPeriodsPage : Page
             var period = Services.CurrentPeriod;
             var entryCount = Services.Periods.EntryCount(period.Id);
             var periodPoints = Services.Entries.PeriodPointsAwarded(period.Id);
-            var totalPoints = Services.Entries.CumulativeTotals().Values.Sum();
+            var totalPoints = Services.Entries.PeriodTotals(period.Id).Values.Sum();
             var archived = Services.Periods.Archived();
 
             PeriodNameText.Text = period.TitleText;

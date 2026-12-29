@@ -24,7 +24,7 @@
             <Border Style="{StaticResource DeskCardBorder}" Padding="0">
                 <StackPanel>
                     <Grid Padding="18,14,18,12">
-                        <TextBlock Text="考试" Style="{StaticResource DeskH2Text}" />
+                        <TextBlock x:Name="ExamCardTitle" Text="本周期考试" Style="{StaticResource DeskH2Text}" />
                         <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
                             <Button Content="选择文件导入成绩" Style="{StaticResource DeskButton}"
                                     Click="OnImportScores" />
@@ -54,6 +54,43 @@
                     </Grid>
 
                     <StackPanel x:Name="ExamList" />
+                </StackPanel>
+            </Border>
+
+            <!-- ===== 历史周期成绩单：默认收起，不占当前周期的地方 ===== -->
+            <Border x:Name="HistoryCard" Style="{StaticResource DeskCardBorder}" Padding="0" Visibility="Collapsed">
+                <StackPanel>
+                    <Grid Padding="18,12,18,12">
+                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                            <TextBlock x:Name="HistoryTitle" Text="历史周期成绩" Style="{StaticResource DeskH2Text}" />
+                            <TextBlock Text="已归档周期的成绩单，不参与本周期总评。也可以到「周期 → 历史周期」整包导出。"
+                                       Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                        </StackPanel>
+                        <Button x:Name="HistoryToggleButton" Content="展开" Style="{StaticResource DeskButton}"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Click="OnToggleHistory" />
+                    </Grid>
+
+                    <StackPanel x:Name="HistoryExamPanel" Visibility="Collapsed">
+                        <Grid Padding="18,0,18,8" ColumnSpacing="12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="80" />
+                                <ColumnDefinition Width="140" />
+                                <ColumnDefinition Width="140" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Text="日期" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="1" Text="名称 / 所属周期" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="2" Text="满分" Style="{StaticResource DeskColumnHeader}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="3" Text="参考" Style="{StaticResource DeskColumnHeader}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="4" Text="缺考" Style="{StaticResource DeskColumnHeader}" HorizontalAlignment="Right" />
+                            <TextBlock Grid.Column="5" Text="导入时间" Style="{StaticResource DeskColumnHeader}" />
+                            <TextBlock Grid.Column="6" Text="操作" Style="{StaticResource DeskColumnHeader}" />
+                        </Grid>
+                        <StackPanel x:Name="HistoryExamList" Padding="0,0,0,8" />
+                    </StackPanel>
                 </StackPanel>
             </Border>
 

@@ -178,6 +178,7 @@ public sealed partial class MainWindow : Window
                     (AppNav.Students, "board-6-students"),
                     (AppNav.Exams, "board-7-exams"),
                     (AppNav.Periods, "board-8-periods"),
+                    (AppNav.Misc, "board-10-misc"),
                     (AppNav.Settings, "board-9-settings"),
                 ];
 
@@ -223,6 +224,7 @@ public sealed partial class MainWindow : Window
                     (AppNav.Students, "desk-6-students"),
                     (AppNav.Exams, "desk-7-exams"),
                     (AppNav.Periods, "desk-8-periods"),
+                    (AppNav.Misc, "desk-10-misc"),
                     (AppNav.Settings, "desk-9-settings"),
                 ];
                 foreach (var (index, name) in pages)

@@ -19,14 +19,18 @@ namespace ClassPoints.App.Desk;
 public sealed partial class DeskExamsPage : Page
 {
     private Scheme _scheme = new();
-    private List<Exam> _exams = [];
     private RankingResult? _ranking;
     private RankingResult? _baseline;
     private List<Student> _students = [];
     private Dictionary<string, int> _termPoints = [];
 
-    /// <summary>本周期录入的场次。总评只用这些；<see cref="_exams"/> 仍列全部（旧周期要能删）。</summary>
+    /// <summary>本周期录入的场次：上方列表、权重、排名、导出全用它。</summary>
     private List<Exam> _periodExams = [];
+
+    /// <summary>已归档周期的场次：只放进默认折叠的「历史周期成绩」里，不占当前列表。</summary>
+    private List<Exam> _historyExams = [];
+
+    private bool _showHistory;
 
     private bool _loading;
     private bool _showAll;
@@ -47,26 +51,26 @@ public sealed partial class DeskExamsPage : Page
         try
         {
             _loading = true;
-            // 总评只看**当前周期**：平时分取本周期总分，考试也只取本周期录入的场次。
-            // 以前是"累计积分 + 全部场次"，开过新周期之后旧分数还压在总评里；
-            // 老师的口径是每个周期各评一次（云端在换周期时也会把旧周期结转清零，
-            // 见 worker/src/carryover.ts —— 两边保持同一个口径）。
-            //
-            // 列表仍列全部场次：旧周期的考试要能删、能看，只是不参与这次总评。
-            _exams = Services.Exams.ListAllExams();
-            _periodExams = _exams.Where(e => e.PeriodId == Services.CurrentPeriod.Id).ToList();
+            // 榜单、权重、总评、主列表只看**当前周期**。
+            // 以前主列表 ListAllExams() 全列出来，开过新周期后老师一进考试页，
+            // 满眼还是上一周期的成绩单 —— 那就是"周期重置了旧成绩单还在"。
+            // 旧周期场次没有删，收进下面默认折叠的「历史周期成绩」里，能查能删。
+            _periodExams = Services.Exams.ListExams(Services.CurrentPeriod.Id);
+            _historyExams = Services.Exams.ListAllExams()
+                .Where(e => e.PeriodId != Services.CurrentPeriod.Id)
+                .ToList();
             _termPoints = Services.PeriodTotals();
             _scheme = Services.Exams.ActiveScheme();
             _students = Services.Students.ListActive();
 
-            // 滑块代表「平时分的占比」：填充段就是平时那一段，剩下的才是考试。
-            // 以前这里存的是考试占比，于是"平时 20%"旁边却拉着一条 80% 长的填充 ——
-            // 点跑到了 80% 的位置，看着就是平时和考试反了。
+            ExamCardTitle.Text = $"本周期考试 · {Services.PeriodName}";
+
             WeightSlider.Value = _scheme.DailyPercent;
 
             _loading = false;
 
             RenderExams();
+            RenderHistoryExams();
             RenderWeights();
             Recompute(resetBaseline: true);
         }
@@ -91,41 +95,71 @@ public sealed partial class DeskExamsPage : Page
     {
         ExamList.Children.Clear();
 
-        if (_exams.Count == 0)
+        if (_periodExams.Count == 0)
         {
             ExamList.Children.Add(new Border
             {
                 Padding = new Thickness(18, 4, 18, 18),
                 Child = new TextBlock
                 {
-                    Text = "还没有成绩。点右上「选择文件导入成绩」，支持 xlsx / xls / csv。",
+                    Text = "本周期还没有成绩。点右上「选择文件导入成绩」，支持 xlsx / xls / csv。",
                     Style = Styled("DeskSecondaryText"),
                 },
             });
             return;
         }
 
-        foreach (var exam in _exams)
+        foreach (var exam in _periodExams)
+            ExamList.Children.Add(BuildExamRow(exam, null));
+    }
+
+    private void RenderHistoryExams()
+    {
+        HistoryCard.Visibility = _historyExams.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        HistoryExamPanel.Visibility = _showHistory ? Visibility.Visible : Visibility.Collapsed;
+        HistoryToggleButton.Content = _showHistory ? "收起" : "展开";
+        HistoryTitle.Text = $"历史周期成绩（{_historyExams.Count} 场）";
+
+        HistoryExamList.Children.Clear();
+        if (!_showHistory) return;
+
+        var periodNames = Services.Periods.Archived().ToDictionary(p => p.Id, p => p.TitleText);
+        foreach (var exam in _historyExams)
         {
-            var scores = Services.Exams.Scores(exam.Id);
-            var present = scores.Count(s => !s.Absent && s.Score is not null);
-            var absent = scores.Count(s => s.Absent);
-            var missing = System.Math.Max(0, _students.Count - present - absent);
+            var label = periodNames.TryGetValue(exam.PeriodId, out var t) ? t : "历史周期";
+            HistoryExamList.Children.Add(BuildExamRow(exam, label));
+        }
+    }
 
-            var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(18, 8, 18, 8), MinHeight = 44 };
-            foreach (var w in new[] { 110d, 0d, 80d, 80d, 80d, 140d, 140d })
-                grid.ColumnDefinitions.Add(new ColumnDefinition
-                {
-                    Width = w <= 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(w),
-                });
+    private void OnToggleHistory(object sender, RoutedEventArgs e)
+    {
+        _showHistory = !_showHistory;
+        RenderHistoryExams();
+    }
 
-            Put(grid, 0, new TextBlock
+    private Border BuildExamRow(Exam exam, string? periodLabel)
+    {
+        var scores = Services.Exams.Scores(exam.Id);
+        var present = scores.Count(s => !s.Absent && s.Score is not null);
+        var absent = scores.Count(s => s.Absent);
+        var missing = System.Math.Max(0, _students.Count - present - absent);
+
+        var grid = new Grid { ColumnSpacing = 12, Padding = new Thickness(18, 8, 18, 8), MinHeight = 44 };
+        foreach (var w in new[] { 110d, 0d, 80d, 80d, 80d, 140d, 140d })
+            grid.ColumnDefinitions.Add(new ColumnDefinition
             {
-                Text = string.IsNullOrWhiteSpace(exam.ExamDate) ? "—" : exam.ExamDate!,
-                Style = Styled("DeskSecondaryText"),
-                VerticalAlignment = VerticalAlignment.Center,
+                Width = w <= 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(w),
             });
 
+        Put(grid, 0, new TextBlock
+        {
+            Text = string.IsNullOrWhiteSpace(exam.ExamDate) ? "—" : exam.ExamDate!,
+            Style = Styled("DeskSecondaryText"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        if (periodLabel is null)
+        {
             Put(grid, 1, new TextBlock
             {
                 Text = exam.Name,
@@ -133,40 +167,52 @@ public sealed partial class DeskExamsPage : Page
                 VerticalAlignment = VerticalAlignment.Center,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
-
-            Put(grid, 2, Number(exam.FullScore.ToString("0.#")));
-            Put(grid, 3, Number(present.ToString()));
-            Put(grid, 4, Number(missing > 0 ? $"{absent} + {missing} 缺" : absent.ToString()));
-
-            Put(grid, 5, new TextBlock
-            {
-                Text = Clock.ToLocal(exam.ImportedAt).ToString("yyyy-MM-dd HH:mm"),
-                Style = Styled("DeskSecondaryText"),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var full = new Button { Content = "改满分", Style = Styled("DeskButton"), Height = 28, MinWidth = 60 };
-            full.Click += async (_, _) => await EditFullScoreAsync(exam);
-            actions.Children.Add(full);
-
-            var rename = new Button { Content = "改名", Style = Styled("DeskButton"), Height = 28, MinWidth = 54 };
-            rename.Click += async (_, _) => await RenameAsync(exam);
-            actions.Children.Add(rename);
-
-            var del = new Button { Content = "删除", Style = Styled("DeskButton"), Height = 28, MinWidth = 54 };
-            del.Click += async (_, _) => await DeleteExamAsync(exam);
-            actions.Children.Add(del);
-
-            Put(grid, 6, actions);
-
-            ExamList.Children.Add(new Border
-            {
-                BorderBrush = Pal.Stroke,
-                BorderThickness = new Thickness(0, 1, 0, 0),
-                Child = grid,
-            });
         }
+        else
+        {
+            var stack = new StackPanel { Spacing = 1, VerticalAlignment = VerticalAlignment.Center };
+            stack.Children.Add(new TextBlock
+            {
+                Text = exam.Name,
+                Style = Styled("DeskBodyText"),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            stack.Children.Add(new TextBlock { Text = periodLabel, Style = Styled("DeskSecondaryText") });
+            Put(grid, 1, stack);
+        }
+
+        Put(grid, 2, Number(exam.FullScore.ToString("0.#")));
+        Put(grid, 3, Number(present.ToString()));
+        Put(grid, 4, Number(missing > 0 ? $"{absent} + {missing} 缺" : absent.ToString()));
+
+        Put(grid, 5, new TextBlock
+        {
+            Text = Clock.ToLocal(exam.ImportedAt).ToString("yyyy-MM-dd HH:mm"),
+            Style = Styled("DeskSecondaryText"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        var full = new Button { Content = "改满分", Style = Styled("DeskButton"), Height = 28, MinWidth = 60 };
+        full.Click += async (_, _) => await EditFullScoreAsync(exam);
+        actions.Children.Add(full);
+
+        var rename = new Button { Content = "改名", Style = Styled("DeskButton"), Height = 28, MinWidth = 54 };
+        rename.Click += async (_, _) => await RenameAsync(exam);
+        actions.Children.Add(rename);
+
+        var del = new Button { Content = "删除", Style = Styled("DeskButton"), Height = 28, MinWidth = 54 };
+        del.Click += async (_, _) => await DeleteExamAsync(exam);
+        actions.Children.Add(del);
+
+        Put(grid, 6, actions);
+
+        return new Border
+        {
+            BorderBrush = Pal.Stroke,
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Child = grid,
+        };
     }
 
     private async Task EditFullScoreAsync(Exam exam)
@@ -709,7 +755,7 @@ public sealed partial class DeskExamsPage : Page
             DefaultButton = ContentDialogButton.Primary,
         };
 
-        var existing = _exams.FirstOrDefault(x =>
+        var existing = _periodExams.FirstOrDefault(x =>
             string.Equals(x.Name, nameBox.Text.Trim(), StringComparison.OrdinalIgnoreCase));
         if (existing is not null)
         {

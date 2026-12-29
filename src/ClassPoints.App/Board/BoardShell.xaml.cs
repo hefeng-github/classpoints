@@ -150,7 +150,7 @@ public sealed partial class BoardShell : UserControl, IShellHost
         Nav.MenuItems.Clear();
         _navItems.Clear();
 
-        foreach (var (index, title, glyph) in AppNav.ForDisplay(Services.Settings.SeatEnabled))
+        foreach (var (index, title, glyph) in AppNav.ForDisplay(Services.Settings.SeatEnabled, Services.Settings.NavOrder))
         {
             var item = new NavigationViewItem
             {

@@ -401,6 +401,30 @@ check(
   `newPeriod=${(trimmed.data?.entries ?? []).filter((e) => e.period_id === newPeriodId).length}`,
 );
 
+// 同一条考试 id 改挂到另一个周期时 period_id 也要更新（原 period_id 不变时行为完全不变）。
+// 放在 8b 保留窗口断言之后做，并单独开一条非 active 周期，不抢「最近 4 个周期」的名额、不碰 scores。
+const beforeMovePull = await call('GET', '/sync?since=0&limit=500', { token: access });
+const tmpPeriod = await call('POST', '/periods', {
+  token: access,
+  body: { id: uuid(), name: '临时归档期', termKey: '2026-AUT', startAt: now - 60000, createdAt: now - 60000, status: 'archived' },
+});
+const moveExamId = uuid();
+const mkExam = (pid) => call('POST', '/exams', {
+  token: access,
+  body: {
+    action: 'upsert',
+    exam: { id: moveExamId, periodId: pid, name: '改挂测试考', fullScore: 100, examDate: '2026-12-01', importedAt: now },
+  },
+});
+const mk1 = await mkExam(newPeriodId);
+const reHang = await mkExam(tmpPeriod.data?.id);
+check('考试改挂到新周期被接受', tmpPeriod.status === 200 && mk1.status === 200 && reHang.status === 200,
+  `tmp=${tmpPeriod.status} mk1=${mk1.status} re=${reHang.status}`);
+const afterMovePull = await call('GET', `/sync?since=${beforeMovePull.data?.next ?? 0}&limit=500`, { token: access });
+check('拉取到的考试 period_id 已更新为新周期',
+  (afterMovePull.data?.exams ?? []).some((e) => e.id === moveExamId && e.period_id === tmpPeriod.data?.id),
+  JSON.stringify((afterMovePull.data?.exams ?? []).filter((e) => e.id === moveExamId)));
+
 console.log('\n9) 多班隔离（同一套 D1 服务两个班，谁也不许看见谁）');
 const clsB = await call('POST', '/classes', {
   body: { name: '高三 (1) 班', ownerName: '李老师', ownerPin: '654321', kind: 'desk' },

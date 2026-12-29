@@ -13,6 +13,7 @@ public sealed record FileFilter(string Label, string[] Patterns)
     public static FileFilter Zip => new("整包备份", ["*.zip"]);
     public static FileFilter Config => new("班级积分配置包", ["*.cpcfg"]);
     public static FileFilter Text => new("文本文件", ["*.txt"]);
+    public static FileFilter Image => new("图片文件", ["*.png", "*.jpg", "*.jpeg", "*.bmp", "*.webp"]);
 }
 
 /// <summary>

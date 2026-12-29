@@ -131,6 +131,7 @@ public sealed partial class DeskSettingsPage : Page
                     BuildClassSection();
                     BuildThisMachineSection();
                     BuildAppearanceSection();
+                    BuildNavOrderSection();
                     BuildOnScreenSection();
                     break;
             }
@@ -295,6 +296,72 @@ public sealed partial class DeskSettingsPage : Page
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 4, 0, 4) };
         actions.Children.Add(go);
         body.Children.Add(actions);
+    }
+
+    // ---------------- 页面顺序 ----------------
+
+    private void BuildNavOrderSection()
+    {
+        var body = Section("页面顺序", "只改这台电脑的侧栏排列，不同步到别的机器，也不影响旧版本。");
+
+        var seatOn = Services.Settings.SeatEnabled;
+        var fullOrder = PageOrder.Apply(AppNav.Items.Select(i => i.Index), Services.Settings.NavOrder);
+        var titles = AppNav.Items.ToDictionary(i => i.Index, i => i.Title);
+        var visible = fullOrder.Where(id => id != AppNav.Seats || seatOn).ToList();
+
+        for (var pos = 0; pos < visible.Count; pos++)
+        {
+            var id = visible[pos];
+            var row = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 3, 0, 3), MinHeight = 36 };
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            row.Children.Add(new TextBlock
+            {
+                Text = titles.TryGetValue(id, out var t) ? t : id.ToString(),
+                Style = Styled("DeskBodyText"),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            var up = Small("上移", () => MoveNavItem(fullOrder, visible, pos, -1), width: 62);
+            var down = Small("下移", () => MoveNavItem(fullOrder, visible, pos, 1), width: 62);
+            up.IsEnabled = pos > 0;
+            down.IsEnabled = pos < visible.Count - 1;
+            buttons.Children.Add(up);
+            buttons.Children.Add(down);
+            Grid.SetColumn(buttons, 1);
+            row.Children.Add(buttons);
+
+            body.Children.Add(row);
+        }
+
+        var reset = Small("恢复默认顺序", () =>
+        {
+            Services.Settings.NavOrder = "";
+            Shell?.RebuildNavigation();
+            Reload();
+        }, width: 128);
+        reset.Margin = new Thickness(0, 6, 0, 0);
+        body.Children.Add(reset);
+    }
+
+    private void MoveNavItem(List<int> fullOrder, List<int> visible, int visiblePos, int direction)
+    {
+        var targetPos = visiblePos + direction;
+        if (targetPos < 0 || targetPos >= visible.Count) return;
+
+        var a = visible[visiblePos];
+        var b = visible[targetPos];
+        var ia = fullOrder.IndexOf(a);
+        var ib = fullOrder.IndexOf(b);
+        if (ia < 0 || ib < 0) return;
+
+        fullOrder[ia] = b;
+        fullOrder[ib] = a;
+        Services.Settings.NavOrder = PageOrder.Serialize(fullOrder);
+        Shell?.RebuildNavigation();
+        Reload();
     }
 
     // ---------------- 外观 ----------------
