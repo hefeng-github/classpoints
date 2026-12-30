@@ -163,7 +163,8 @@ public static partial class CloudSheetParser
         BonusConvertMode mode = BonusConvertMode.Direct,
         double threshold = 60,
         int thresholdDelta = 5,
-        double perPoints = 10)
+        double perPoints = 10,
+        double coefficient = 1)
     {
         var active = students.Where(s => s.Active && s.DeletedAt is null).ToList();
         var rowsData = new List<(string Name, string ScoreText)>();
@@ -220,7 +221,7 @@ public static partial class CloudSheetParser
                     var n = m.Groups[1].Value.Trim();
                     if (title is null && IsTitleCell(n)) title = n;
                     date ??= ExtractDate(line);
-                    if (IsNameCell(n)) rowsData.Add((NameNormalizer.Clean(n), m.Groups[2].Value));
+                    if (IsNameCell(n)) rowsData.Add((NameNormalizer.Clean(HandwrittenSheetParser.StripLeadingSerial(n)), m.Groups[2].Value));
                 }
             }
         }
@@ -228,14 +229,14 @@ public static partial class CloudSheetParser
         var rows = new List<HandwrittenRow>(rowsData.Count);
         foreach (var (name, scoreText) in rowsData)
         {
-            var cleanName = NameNormalizer.Clean(name);
+            var cleanName = NameNormalizer.Clean(HandwrittenSheetParser.StripLeadingSerial(name));
             if (cleanName.Length == 0 || NameNormalizer.IsLikelySummaryRow(cleanName)) continue;
             var row = new HandwrittenRow { RawName = cleanName, RawScoreText = scoreText };
             ApplyRosterMatch(row, active);
 
             double? score = TryParseScoreOnly(scoreText, out var s) ? s : null;
             row.Score = score;
-            row.Delta = HandwrittenSheetParser.ConvertScore(score, mode, threshold, thresholdDelta, perPoints);
+            row.Delta = HandwrittenSheetParser.ConvertScore(score, mode, threshold, thresholdDelta, perPoints, coefficient);
             if (row.Kind != ScoreMatchKind.Matched) row.Include = false;
             else if (mode == BonusConvertMode.Threshold) row.Include = score >= threshold && row.Delta != 0;
             else row.Include = score is not null && row.Delta != 0;
@@ -261,24 +262,24 @@ public static partial class CloudSheetParser
     {
         for (var i = 0; i < cells.Count; i++)
         {
-            var c = cells[i].Trim();
+            var c = HandwrittenSheetParser.StripLeadingSerial(cells[i].Trim());
             if (c.Length == 0) continue;
             if (PipeDashCellRegex().IsMatch(c)) continue;
 
-            // 「李家辉105」「王云璇 100」连写在一个格子里（严格整格匹配，避免误吞「参考成绩100分」以外的评语）
+            // 「李家辉105」「张三-3」「李四扣2」连写在一个格子里
             var comb = CombinedCellRegex().Match(c);
             if (comb.Success)
             {
                 var nm = comb.Groups[1].Value;
                 if (IsNameCell(nm))
-                    into.Add((nm, comb.Groups[2].Value));
+                    into.Add((nm, HandwrittenSheetParser.CombineSignWord(comb.Groups[2].Value, comb.Groups[3].Value)));
                 continue;
             }
 
-            // 「姓名」格 + 相邻「分数」格
+            // 「姓名」格 + 相邻「分数/加减分」格（支持正负号、扣/加 前缀）
             if (IsNameCell(c) && i + 1 < cells.Count && TryParseScoreOnly(cells[i + 1], out _))
             {
-                into.Add((c, cells[i + 1].Trim().TrimEnd('分', '。')));
+                into.Add((c, cells[i + 1].Trim()));
                 i++; // 吃掉分数格
             }
         }
@@ -295,7 +296,7 @@ public static partial class CloudSheetParser
     private static bool IsNameCell(string? raw)
     {
         if (string.IsNullOrWhiteSpace(raw)) return false;
-        var s = raw.Trim();
+        var s = HandwrittenSheetParser.StripLeadingSerial(raw.Trim());
         if (IsNonStudentNoise(s)) return false;
         if (s.Length < 2 || s.Length > 6) return false;
         // 涂改占位符（☰ 等）允许存在，但不能超过一半；至少要 2 个汉字
@@ -331,11 +332,10 @@ public static partial class CloudSheetParser
     private static bool TryParseScoreOnly(string? raw, out double score)
     {
         score = 0;
-        if (string.IsNullOrWhiteSpace(raw)) return false;
-        var s = raw.Trim().TrimEnd('分');
-        if (!ScoreOnlyRegex().IsMatch(s)) return false;
-        return double.TryParse(s, System.Globalization.NumberStyles.Float,
-                   System.Globalization.CultureInfo.InvariantCulture, out score) && score is >= -10000 and <= 100000;
+        if (!HandwrittenSheetParser.TryParseOcrScore(raw, out var v)) return false;
+        if (v is < -10000 or > 100000) return false;
+        score = v;
+        return true;
     }
 
     private static string CleanCell(string html)
@@ -458,13 +458,13 @@ public static partial class CloudSheetParser
     private static partial Regex PipeSeparatorRegex();
     [GeneratedRegex(@"^-+$")]
     private static partial Regex PipeDashCellRegex();
-    [GeneratedRegex(@"^([一-龥]{2,6})\s*([+-]?\d+(?:\.\d+)?)\s*分?$")]
+    [GeneratedRegex(@"^([一-龥]{2,6}?)\s*(加|扣|减)?\s*([+\-－−—＋]?\d+(?:\.\d+)?)\s*分?$")]
     private static partial Regex CombinedCellRegex();
     [GeneratedRegex(@"^[+-]?\d+(?:\.\d+)?$")]
     private static partial Regex ScoreOnlyRegex();
     [GeneratedRegex(@"^[\p{IsCJKUnifiedIdeographs}·☰☱☲☳☴☵☶☷\-—~?]+$")]
     private static partial Regex CjkOrMarkRegex();
-    [GeneratedRegex(@"([一-龥]{2,6}(?:☰*)[一-龥]{0,3})\s*[:：]?\s*(\d{2,3}(?:\.\d+)?)")]
+    [GeneratedRegex(@"([一-龥]{2,6}(?:☰*)[一-龥]{0,3})\s*[:：]?\s*((?:扣|减|加)\s*\d+(?:[.,。]\d+)?|[+\-－−—＋]\d+(?:[.,。]\d+)?|\d{2,3}(?:\.\d+)?)\s*分?")]
     private static partial Regex LinePairRegex();
     [GeneratedRegex(@"(?<!\d)(1[0-2]|[1-9])\s*[.月/-]\s*(3[01]|[12]\d|[1-9])(?!\d)\s*日?")]
     private static partial Regex MonthDayRegex();

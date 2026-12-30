@@ -87,10 +87,10 @@ public sealed class OcrKeysDialog
         AutomationProperties.SetName(_clearButton, "清除已存密钥");
         _clearButton.Click += (_, _) =>
         {
-            BaiduOcrSecretStore.Clear();
+            _clearPending = true;
             _akBox.Text = "";
             _skBox.Password = "";
-            _statusText.Text = "已清除本机保存的密钥。";
+            _statusText.Text = "已标记清除密钥：点下方「保存」后才会删除，点「取消」则原密钥保留不动。";
             _statusText.Foreground = Pal.Secondary;
         };
 
@@ -137,9 +137,17 @@ public sealed class OcrKeysDialog
         _ => CloudOcrEngineKind.PaddleVl,
     };
 
+    private bool _clearPending;
+
     private void OnPrimaryButtonClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         var kind = SelectedKind;
+        var clearNow = _clearPending && string.IsNullOrWhiteSpace(_akBox.Text) && string.IsNullOrWhiteSpace(_skBox.Password);
+        if (clearNow)
+        {
+            BaiduOcrSecretStore.Clear();
+            if (kind != CloudOcrEngineKind.LocalOffline) kind = CloudOcrEngineKind.LocalOffline;
+        }
         if (kind != CloudOcrEngineKind.LocalOffline)
         {
             var ak = _akBox.Text.Trim();

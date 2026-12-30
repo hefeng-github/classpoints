@@ -365,13 +365,13 @@ public sealed class SyncService(Database db, SyncOutbox outbox, SyncStore? store
             using var conn = db.Open();
             using (var cmd = conn.CreateCommand())
             {
-                cmd.CommandText = "SELECT payload FROM outbox WHERE kind IN ('entry','reverse','tick') LIMIT 200";
+                cmd.CommandText = "SELECT payload FROM outbox WHERE kind IN ('entry','reverse','tick','exam') LIMIT 200";
                 using var reader = cmd.ExecuteReader();
                 while (reader.Read())
                 {
                     if (JsonNode.Parse(reader.GetString(0)) is not JsonObject node) continue;
-                    // 流水是 {entry:{…}}，打点是 {tick:{…}}
-                    var row = node["entry"] as JsonObject ?? node["tick"] as JsonObject ?? node;
+                    // 流水是 {entry:{…}}，打点是 {tick:{…}}，考试是 {action, exam:{…}, scores}
+                    var row = node["entry"] as JsonObject ?? node["tick"] as JsonObject ?? node["exam"] as JsonObject ?? node;
                     if (row["periodId"]?.GetValue<string>() is { Length: > 0 } pid) periodIds.Add(pid);
                     if (row["counterId"]?.GetValue<string>() is { Length: > 0 } cid) counterIds.Add(cid);
                 }

@@ -42,6 +42,21 @@ public sealed class HandwrittenRow
 
     public string DisplayScore => Score is double v ? v.ToString("0.#") : RawScoreText;
 
+    /// <summary>深拷贝一行：核对弹窗取消时不把改动写回页面预览或识别结果（Student 本体只读可共享引用）。</summary>
+    public HandwrittenRow Clone() => new()
+    {
+        RawName = RawName,
+        RawScoreText = RawScoreText,
+        Score = Score,
+        Delta = Delta,
+        Include = Include,
+        Matched = Matched,
+        Kind = Kind,
+        Candidates = Candidates.ToArray(),
+        IsFuzzyMatched = IsFuzzyMatched,
+        IsDuplicateOfEarlier = IsDuplicateOfEarlier,
+    };
+
     public void ApplyMatch(IReadOnlyList<Student> activeStudents)
     {
         IsFuzzyMatched = false;
@@ -85,7 +100,8 @@ public static partial class HandwrittenSheetParser
         BonusConvertMode mode = BonusConvertMode.Direct,
         double threshold = 60,
         int thresholdDelta = 5,
-        double perPoints = 10)
+        double perPoints = 10,
+        double coefficient = 1)
     {
         var cleaned = tokens
             .Where(t => !string.IsNullOrWhiteSpace(t.Text) && t.Width >= 0)
@@ -97,8 +113,11 @@ public static partial class HandwrittenSheetParser
 
         // 1) 先把「张三86」这种连在一起的词拆成姓名块 + 数字块
         var pieces = new List<OcrToken>();
-        foreach (var t in cleaned)
+        foreach (var t0 in cleaned)
         {
+            var stripped = StripLeadingSerial(t0.Text);
+            if (string.IsNullOrWhiteSpace(stripped)) continue;
+            var t = stripped != t0.Text.Trim() ? t0 with { Text = stripped } : t0;
             var text = t.Text.Trim();
             var norm = NameNormalizer.NormalizeKey(text);
             if (HeaderWords.Contains(norm)) continue;
@@ -108,7 +127,7 @@ public static partial class HandwrittenSheetParser
             if (m.Success && CountCjk(m.Groups[1].Value) >= 2)
             {
                 var namePart = m.Groups[1].Value;
-                var scorePart = m.Groups[2].Value;
+                var scorePart = CombineSignWord(m.Groups[2].Value, m.Groups[3].Value);
                 var ratio = (double)namePart.Length / Math.Max(1, namePart.Length + scorePart.Length);
                 pieces.Add(t with { Text = namePart, Width = t.Width * ratio });
                 pieces.Add(t with
@@ -169,7 +188,8 @@ public static partial class HandwrittenSheetParser
                 if (HeaderWords.Contains(key)) continue;
                 if (CountCjk(key) < 2 || IsLikelyNumber(line[i].Text)) continue;
 
-                var name = NameNormalizer.Clean(line[i].Text);
+                var name = NameNormalizer.Clean(StripLeadingSerial(line[i].Text));
+                if (string.IsNullOrWhiteSpace(name)) continue;
                 // 在下一个姓名块之前找第一个数字
                 var rawScore = "";
                 for (var j = i + 1; j < line.Count; j++)
@@ -203,7 +223,7 @@ public static partial class HandwrittenSheetParser
             }
             else
             {
-                row.Delta = ConvertScore(parsedScore, mode, threshold, thresholdDelta, perPoints);
+                row.Delta = ConvertScore(parsedScore, mode, threshold, thresholdDelta, perPoints, coefficient);
                 if (mode == BonusConvertMode.Threshold && (parsedScore is null || parsedScore < threshold))
                     row.Include = false;
                 if (row.Delta == 0 && mode != BonusConvertMode.Threshold) row.Include = false;
@@ -215,11 +235,15 @@ public static partial class HandwrittenSheetParser
         return rows;
     }
 
-    /// <summary>把识别到的分数按老师选的换算规则折成加减分（整数）。</summary>
+    /// <summary>
+    /// 把识别到的分数按老师选的换算规则折成加减分（整数）。
+    /// <paramref name="coefficient"/> 为「分数系数」：先用「识别分 × 系数」得到有效分，再按规则换算（1 = 不乘系数）。
+    /// </summary>
     public static int ConvertScore(double? score, BonusConvertMode mode, double threshold,
-        int thresholdDelta, double perPoints)
+        int thresholdDelta, double perPoints, double coefficient = 1)
     {
-        if (score is not double v) return 0;
+        if (score is not double raw) return 0;
+        var v = raw * (double.IsFinite(coefficient) ? coefficient : 1);
         return mode switch
         {
             BonusConvertMode.Threshold => v >= threshold ? thresholdDelta : 0,
@@ -231,11 +255,75 @@ public static partial class HandwrittenSheetParser
     private static int ClampInt(double v) =>
         double.IsNaN(v) || double.IsInfinity(v) ? 0 : (int)Math.Clamp(v, -100000, 100000);
 
+    /// <summary>
+    /// 去掉姓名前面的序号，如「1. 张三」「12、李四」「(3)王五」「8 张三」「12张三」→ 纯姓名。
+    /// 只剥离开头 1~3 位数字序号格式，纯数字或纯姓名原样返回。
+    /// </summary>
+    public static string StripLeadingSerial(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var s = raw.Normalize(NormalizationForm.FormKC).Trim();
+        for (var round = 0; round < 2; round++)
+        {
+            var before = s;
+            // 带明确分隔符：1. / 12、 / 3: / 4- / 5)
+            s = Regex.Replace(s, @"^\d{1,3}\s*[.、,，:：)）\-]\s*", "");
+            // 括号序号：(1) 张三 或 (12)张三
+            s = Regex.Replace(s, @"^\(\s*\d{1,3}\s*\)\s*", "");
+            // 1~2 位数字紧贴汉字或空格后接汉字：12张三 / 12 张三
+            s = Regex.Replace(s, @"^\d{1,2}\s*(?=[\u4e00-\u9fff]{2})", "");
+            s = s.Trim();
+            if (s == before) break;
+        }
+        return s;
+    }
+
+    /// <summary>把「扣/减/加」词与数字部分合成带符号分数字符串，供 TryParseOcrScore 解析。</summary>
+    internal static string CombineSignWord(string signWord, string rawNum)
+    {
+        var n = (rawNum ?? "").Replace('－', '-').Replace('−', '-').Replace('—', '-').Replace('＋', '+').Trim();
+        return signWord switch
+        {
+            "扣" or "减" => "-" + n.TrimStart('-', '+'),
+            "加" => "+" + n.TrimStart('-', '+'),
+            _ => n,
+        };
+    }
+
     private static List<OcrToken> MergeLineTokens(List<OcrToken> sorted, double h)
     {
         var result = new List<OcrToken>();
-        foreach (var t in sorted)
+        for (var i = 0; i < sorted.Count; i++)
         {
+            var t = sorted[i];
+            var tText = t.Text.Trim();
+            var isSignWord = tText is "扣" or "减" or "加" or "正" or "负" or "-" or "－" or "—" or "–" or "−" or "+" or "＋";
+
+            // 孤立的符号字（扣 / 加 / - / + 等）紧跟数字：先合并成一个带符号分值词块
+            if (isSignWord && i + 1 < sorted.Count)
+            {
+                var next = sorted[i + 1];
+                var gapToNext = next.X - (t.X + t.Width);
+                if (IsLikelyNumber(next.Text) && gapToNext < h * 1.5 && gapToNext > -h * 0.5)
+                {
+                    string merged;
+                    if (tText is "扣" or "减" or "-" or "－" or "—" or "–" or "−")
+                        merged = CombineSignWord("扣", next.Text);
+                    else if (tText is "加" or "+" or "＋")
+                        merged = "+" + next.Text.Trim().TrimStart('+');
+                    else if (tText == "负")
+                        merged = "-" + next.Text.Trim().TrimStart('-');
+                    else
+                        merged = next.Text.Trim();
+                    result.Add(t with { Text = merged, Width = next.X + next.Width - t.X });
+                    i++; // 吃掉数字词块
+                    continue;
+                }
+            }
+
+            // 孤立的符号字没配上数字：不当姓名（避免「张三」与后面的「扣」拼成「张三扣」）
+            if (isSignWord) continue;
+
             if (result.Count > 0)
             {
                 var prev = result[^1];
@@ -248,15 +336,6 @@ public static partial class HandwrittenSheetParser
                     !IsLikelyNumber(prev.Text) && !IsLikelyNumber(t.Text))
                 {
                     result[^1] = prev with { Text = prev.Text.Trim() + t.Text.Trim(), Width = t.X + t.Width - prev.X };
-                    continue;
-                }
-
-                // 单独的 "-" / "+" 紧跟数字：合成带符号分值
-                if (prev.Text.Trim() is "-" or "－" or "—" or "–" or "−" or "+" or "＋" &&
-                    IsLikelyNumber(t.Text) && gap < h * 1.5)
-                {
-                    var sign = prev.Text.Contains('+') || prev.Text.Contains('＋') ? "+" : "-";
-                    result[^1] = prev with { Text = sign + t.Text.Trim(), Width = t.X + t.Width - prev.X };
                     continue;
                 }
             }
@@ -278,11 +357,18 @@ public static partial class HandwrittenSheetParser
 
         s = s.Replace("分", "").Replace(" ", "");
         var sign = 1d;
-        if (s.StartsWith("加")) s = s[1..];
-        else if (s.StartsWith("扣") || s.StartsWith("减")) { sign = -1; s = s[1..]; }
+        if (s.StartsWith("加") || s.StartsWith("正")) s = s[1..];
+        else if (s.StartsWith("扣") || s.StartsWith("减") || s.StartsWith("负")) { sign = -1; s = s[1..]; }
 
         s = s.Replace("＋", "+").Replace("－", "-").Replace("−", "-").Replace("—", "-").Replace("–", "-")
             .Replace("。", ".").Replace("，", "").Replace(",", "");
+
+        // 手写常见的后置负号（如「5-」）：识别成负数
+        if (s.Length > 1 && s.EndsWith("-") && s.IndexOf('-') == s.Length - 1)
+        {
+            sign = -sign;
+            s = s[..^1];
+        }
 
         // 纯数字上下文里的字母混淆；带中文字的一律不当数字（避免把姓名字符硬掰成数字）
         if (s.Any(c => c is >= 'A' and <= 'Z' or >= 'a' and <= 'z'))
@@ -307,7 +393,7 @@ public static partial class HandwrittenSheetParser
 
     internal static int CountCjk(string s) => s.Count(c => c >= 0x2E80 && c <= 0x9FFF);
 
-    [GeneratedRegex(@"^([^\d]+?)\s*[:：]?\s*([+\-－−—]?\d+(?:[.,。]\d+)?)\s*分?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^([^\d]{2,10}?)\s*(加|扣|减)?\s*([+\-－−—＋]?\d+(?:[.,。]\d+)?)\s*分?$", RegexOptions.CultureInvariant)]
     private static partial Regex GluedNameScoreRegex();
 }
 

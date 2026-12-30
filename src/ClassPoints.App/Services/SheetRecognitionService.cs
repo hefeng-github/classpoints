@@ -65,11 +65,11 @@ public static class SheetRecognitionService
 
     public static async Task<RecognizedSheet> FromClipboardAsync(
         BonusConvertMode mode, double threshold, int thresholdDelta, double perPoints,
-        IProgress<string>? progress, CancellationToken ct = default)
+        IProgress<string>? progress, CancellationToken ct = default, double coefficient = 1)
     {
         var filePath = await ClipboardFilePathAsync();
         if (filePath is not null)
-            return await FromFileAsync(filePath, mode, threshold, thresholdDelta, perPoints, progress, ct);
+            return await FromFileAsync(filePath, mode, threshold, thresholdDelta, perPoints, progress, ct, coefficient);
 
         progress?.Report("正在读取剪贴板图片…");
         var view = Clipboard.GetContent();
@@ -80,13 +80,13 @@ public static class SheetRecognitionService
         using var stream = await reference.OpenReadAsync();
         var pngBytes = await NormalizeImageAsync(stream, preferJpeg: false);
         var sourceName = "剪贴板图片";
-        return await RunOnPagesAsync([pngBytes], sourceName, mode, threshold, thresholdDelta, perPoints, progress, ct);
+        return await RunOnPagesAsync([pngBytes], sourceName, mode, threshold, thresholdDelta, perPoints, progress, ct, coefficient);
     }
 
     public static async Task<RecognizedSheet> FromFileAsync(
         string filePath,
         BonusConvertMode mode, double threshold, int thresholdDelta, double perPoints,
-        IProgress<string>? progress, CancellationToken ct = default)
+        IProgress<string>? progress, CancellationToken ct = default, double coefficient = 1)
     {
         var fullPath = Path.GetFullPath(filePath);
         if (!File.Exists(fullPath)) throw new FileNotFoundException("找不到文件：" + fullPath);
@@ -109,7 +109,7 @@ public static class SheetRecognitionService
         }
 
         var label = Path.GetFileName(fullPath);
-        var (result, notice2) = await RunCoreOnPagesAsync(pages, mode, threshold, thresholdDelta, perPoints, progress, ct);
+        var (result, notice2) = await RunCoreOnPagesAsync(pages, mode, threshold, thresholdDelta, perPoints, progress, ct, coefficient);
         var mergedNotice = string.Join(" ", new[] { notice, notice2 }.Where(s => !string.IsNullOrWhiteSpace(s)));
         return result with
         {
@@ -121,7 +121,7 @@ public static class SheetRecognitionService
 
     private static async Task<(RecognizedSheet Result, string? Notice)> RunCoreOnPagesAsync(
         List<byte[]> pages, BonusConvertMode mode, double threshold, int thresholdDelta, double perPoints,
-        IProgress<string>? progress, CancellationToken ct)
+        IProgress<string>? progress, CancellationToken ct, double coefficient = 1)
     {
         var label = CurrentEngine switch
         {
@@ -159,7 +159,7 @@ public static class SheetRecognitionService
                     try { File.Delete(tmpFile); } catch { /* 临时文件清理失败不影响 */ }
                 }
             }
-            var parsed = HandwrittenSheetParser.ParseTokens(allTokens, active, mode, threshold, thresholdDelta, perPoints);
+            var parsed = HandwrittenSheetParser.ParseTokens(allTokens, active, mode, threshold, thresholdDelta, perPoints, coefficient);
             foreach (var r in parsed)
             {
                 CloudSheetParser.ApplyRosterMatch(r, active);
@@ -217,7 +217,7 @@ public static class SheetRecognitionService
                         throw new InvalidOperationException($"第 {i + 1} 页解析成功但没取到文本结果。");
 
                     App.Services.Log($"Paddle 第 {i + 1} 页 markdown 下载完成，长度 {markdown.Length}");
-                    var pageResult = CloudSheetParser.ParsePaddleMarkdown(markdown, active, mode, threshold, thresholdDelta, perPoints);
+                    var pageResult = CloudSheetParser.ParsePaddleMarkdown(markdown, active, mode, threshold, thresholdDelta, perPoints, coefficient);
                     App.Services.Log($"Paddle 第 {i + 1} 页解析出 {pageResult.Rows.Count} 行");
                     title ??= pageResult.SuggestedTitle;
                     date ??= pageResult.SuggestedDate;
@@ -232,7 +232,7 @@ public static class SheetRecognitionService
                     var (tokens, err) = CloudSheetParser.ParseBaiduHandwritingJson(json);
                     if (tokens is null) throw new InvalidOperationException(err);
                     var shifted = tokens.Select(t => t with { Y = t.Y + i * 100000 }).ToList();
-                    var parsed = HandwrittenSheetParser.ParseTokens(shifted, active, mode, threshold, thresholdDelta, perPoints);
+                    var parsed = HandwrittenSheetParser.ParseTokens(shifted, active, mode, threshold, thresholdDelta, perPoints, coefficient);
                     foreach (var r in parsed)
                     {
                         CloudSheetParser.ApplyRosterMatch(r, active);
@@ -246,14 +246,27 @@ public static class SheetRecognitionService
             }
         }
 
+        // 跨页同人重复去重（三引擎统一兜底）：同一名学生只勾第一次出现的行，后面页出现的同名同人默认不勾，
+        // 防止多页 PDF 分段或两页拍到同一批人时平时分被累加两遍。
+        var seenIds = new HashSet<string>();
+        foreach (var r in rows)
+        {
+            if (r.Matched is null) continue;
+            if (!seenIds.Add(r.Matched.Id))
+            {
+                r.IsDuplicateOfEarlier = true;
+                r.Include = false;
+            }
+        }
+
         return (new RecognizedSheet(rows, title, date, [], label, extraNotice), extraNotice);
     }
 
     private static async Task<RecognizedSheet> RunOnPagesAsync(
         List<byte[]> pages, string label, BonusConvertMode mode, double threshold, int thresholdDelta, double perPoints,
-        IProgress<string>? progress, CancellationToken ct)
+        IProgress<string>? progress, CancellationToken ct, double coefficient = 1)
     {
-        var (result, notice) = await RunCoreOnPagesAsync(pages, mode, threshold, thresholdDelta, perPoints, progress, ct);
+        var (result, notice) = await RunCoreOnPagesAsync(pages, mode, threshold, thresholdDelta, perPoints, progress, ct, coefficient);
         var previews = await BuildPreviewsAsync(pages);
         return result with
         {

@@ -39,6 +39,8 @@ public sealed partial class DeskMiscPage : Page
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        CoefficientBox.ValueChanged += _ => { if (IsLoaded && !_loadingEngine) ApplyConvertRule(); };
+        MiscSeatsButton.Visibility = Services.Settings.SeatEnabled ? Visibility.Visible : Visibility.Collapsed;
         UpdateConvertParamVisibility();
         RefreshEngineBoxAndStatus();
         RenderOcrRows();
@@ -46,6 +48,11 @@ public sealed partial class DeskMiscPage : Page
         // 验收通道（只在 CP_SNAP 截图时读取，正常双击运行永远不进）
         if (Environment.GetEnvironmentVariable("CP_SNAP") is { Length: > 0 })
         {
+            if (Environment.GetEnvironmentVariable("CP_SNAP_OCR_KIND") == "bonus")
+                SheetKindBox.SelectedIndex = 1;
+            if (double.TryParse(Environment.GetEnvironmentVariable("CP_SNAP_COEFF"), out var coeff))
+                CoefficientBox.Value = coeff;
+
             var img = Environment.GetEnvironmentVariable("CP_SNAP_OCR_IMAGE");
             if (!string.IsNullOrWhiteSpace(img) && File.Exists(img))
                 _ = RunOcrFileAsync(img);
@@ -121,19 +128,35 @@ public sealed partial class DeskMiscPage : Page
         if (IsLoaded) ApplyConvertRule();
     }
 
+    private void OnSheetKindChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (SheetKindBox is null || ThresholdBox is null) return;
+        var isBonusKind = (SheetKindBox.SelectedItem as ComboBoxItem)?.Tag as string == "bonus";
+        if (isBonusKind)
+        {
+            ConvertModeBox.SelectedIndex = 0; // 数字（含正负号）直接作加减分
+            ConvertParamsPanel.Visibility = Visibility.Visible;
+        }
+        if (IsLoaded) ApplyConvertRule();
+    }
+
+    private bool IsSignedBonusKind => (SheetKindBox?.SelectedItem as ComboBoxItem)?.Tag as string == "bonus";
+
     private void ApplyConvertRule()
     {
         ThresholdBox.Commit();
         ThresholdDeltaBox.Commit();
         PerPointsBox.Commit();
+        CoefficientBox.Commit();
         var mode = CurrentMode;
+        var coeff = CoefficientBox.Value;
         foreach (var row in _ocrRows)
         {
             row.Delta = HandwrittenSheetParser.ConvertScore(
-                row.Score, mode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value);
+                row.Score, mode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, coeff);
             if (row.Kind == ScoreMatchKind.Summary) row.Include = false;
             else if (mode == BonusConvertMode.Threshold)
-                row.Include = row.Kind == ScoreMatchKind.Matched && row.Score >= ThresholdBox.Value && row.Delta != 0;
+                row.Include = row.Kind == ScoreMatchKind.Matched && row.Score * coeff >= ThresholdBox.Value && row.Delta != 0;
             else if (row.Score is not null)
                 row.Include = row.Kind == ScoreMatchKind.Matched && row.Delta != 0;
         }
@@ -152,7 +175,7 @@ public sealed partial class DeskMiscPage : Page
         if (_recognizing) return;
         await RunRecognizePipelineAsync(
             (progress, ct) => SheetRecognitionService.FromClipboardAsync(
-                CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct),
+                CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct, CoefficientBox.Value),
             "剪贴板成绩单");
     }
 
@@ -162,7 +185,7 @@ public sealed partial class DeskMiscPage : Page
         _lastSourceLabel = path;
         await RunRecognizePipelineAsync(
             (progress, ct) => SheetRecognitionService.FromFileAsync(
-                path, CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct),
+                path, CurrentMode, ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value, progress, ct, CoefficientBox.Value),
             System.IO.Path.GetFileNameWithoutExtension(path));
     }
 
@@ -186,8 +209,6 @@ public sealed partial class DeskMiscPage : Page
                 if (XamlRoot is null || !await OcrKeysDialog.ShowAsync(XamlRoot))
                     return;
                 RefreshEngineBoxAndStatus();
-                if (SheetRecognitionService.CurrentEngine == ClassPoints.Data.Ocr.CloudOcrEngineKind.LocalOffline)
-                    return;
                 OcrProgressPanel.Visibility = Visibility.Visible;
                 sheet = await work(progress, CancellationToken.None);
             }
@@ -214,7 +235,7 @@ public sealed partial class DeskMiscPage : Page
 
     private void ApplyRecognizedSheet(RecognizedSheet sheet)
     {
-        _ocrRows = new List<HandwrittenRow>(sheet.Rows);
+        _ocrRows = sheet.Rows.Select(r => r.Clone()).ToList();
         OcrHintText.Text = $"已用 {sheet.EngineLabel} 识别出 {_ocrRows.Count} 行；核对窗口若点了取消，结果也留在下方预览。";
         RenderOcrRows();
         RefreshEngineStatusText();
@@ -226,12 +247,16 @@ public sealed partial class DeskMiscPage : Page
         var review = new HandwrittenReviewDialog(
             XamlRoot, sheet, CurrentMode,
             ThresholdBox.Value, (int)ThresholdDeltaBox.Value, PerPointsBox.Value,
-            fallbackExamName);
+            fallbackExamName,
+            initialCoefficient: CoefficientBox.Value,
+            preferBonusTarget: IsSignedBonusKind,
+            defaultBonusLabel: IsSignedBonusKind ? "手写加减分" : null);
 
         // 截图验收通道：把核对弹窗单独渲染成图片后关闭，绝不写库
         if (Environment.GetEnvironmentVariable("CP_SNAP") is { Length: > 0 } snapDir)
         {
             var showTask = review.ShowAsync();
+            review.SwitchToExamForSnapshot();
             await Task.Delay(1500);
             await Snapshot.SaveAsync(review.Dialog, System.IO.Path.Combine(snapDir, "dialog-review.png"));
             review.SwitchToBonusForSnapshot();
@@ -866,4 +891,8 @@ public sealed partial class DeskMiscPage : Page
         Grid.SetColumn(element, column);
         grid.Children.Add(element);
     }
+
+    private void OnOpenCountersClick(object sender, RoutedEventArgs e) => Shell?.Navigate(AppNav.Counters);
+
+    private void OnOpenSeatsClick(object sender, RoutedEventArgs e) => Shell?.Navigate(AppNav.Seats);
 }

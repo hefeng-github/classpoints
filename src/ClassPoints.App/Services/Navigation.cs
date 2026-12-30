@@ -56,7 +56,12 @@ public static class AppNav
     public static IReadOnlyList<(int Index, string Title, string Glyph)> ForDisplay(
         bool seatsEnabled, string? navOrder = null)
     {
-        var visible = Items.Where(i => i.Index != Seats || seatsEnabled).ToList();
+        // 「事件计数」默认收进「杂项」页（不占侧栏位置）；navOrder 里显式带 1 时才放回侧栏。
+        // 旧版客户端不读 nav_order，侧栏保持原样，互不影响。
+        var visible = Items
+            .Where(i => i.Index != Seats || seatsEnabled)
+            .Where(i => i.Index != Counters || PageOrder.HasExplicit(navOrder, Counters))
+            .ToList();
         if (string.IsNullOrWhiteSpace(navOrder)) return visible;
 
         var byIndex = visible.ToDictionary(i => i.Index);

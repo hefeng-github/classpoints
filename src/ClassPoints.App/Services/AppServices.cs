@@ -349,11 +349,10 @@ public sealed class AppServices
         // 总评只看当前周期：平时分取本周期总分，考试也只取本周期录入的场次。
         var termPoints = PeriodTotals();
         var usePolicy = policy ?? Settings.AbsencePolicy;
-        var ranking = Exams.BuildRanking(students, termPoints, scheme, usePolicy);
-
-        // 成绩明细与参数说明必须和排名用同一份场次：都给本周期，
-        // 否则表里只有一场考试，"总评"却把旧周期的也算进去 —— 数字对不上。
+        // 成绩明细、排名、参数说明必须共用同一份场次（本周期）：
+        // 以前 BuildRanking 漏传第 5 参，默认按全部历史考试算，导出总评比表里列出的场次多出旧周期。
         var exams = Exams.ListExams(period.Id);
+        var ranking = Exams.BuildRanking(students, termPoints, scheme, usePolicy, exams);
 
         return new ExportBundle(
             ranking,

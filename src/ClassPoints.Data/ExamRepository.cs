@@ -134,6 +134,8 @@ public sealed class ExamRepository(Database db)
     {
         var now = Clock.NowMs();
         var matched = rows.ToList();
+        if (matched.Any(r => !r.Absent && r.Score is null))
+            throw new InvalidOperationException("有学生不是缺考但分数为空，不能写入成绩；请先补上分数或标记缺考。");
         var exam = new Exam
         {
             Id = Ids.NewUuid7(),

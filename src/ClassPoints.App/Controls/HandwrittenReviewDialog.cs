@@ -51,6 +51,7 @@ public sealed class HandwrittenReviewDialog
     private readonly NumberInput _thresholdInput;
     private readonly NumberInput _thresholdDeltaInput;
     private readonly NumberInput _perPointsInput;
+    private readonly NumberInput _coefficientInput;
     private readonly TextBlock _summaryText;
     private readonly TextBlock _errorText;
     private readonly Grid _headerGrid;
@@ -71,6 +72,14 @@ public sealed class HandwrittenReviewDialog
 
     public ContentDialog Dialog => _dialog;
 
+    internal void SwitchToExamForSnapshot()
+    {
+        _importAsExam = true;
+        _targetModeBox.SelectedIndex = 0;
+        RefreshModePanels();
+        RenderRows();
+    }
+
     internal void SwitchToBonusForSnapshot()
     {
         _importAsExam = false;
@@ -85,10 +94,13 @@ public sealed class HandwrittenReviewDialog
         double initialThreshold,
         int initialThresholdDelta,
         double initialPerPoints,
-        string suggestedExamName)
+        string suggestedExamName,
+        double initialCoefficient = 1,
+        bool preferBonusTarget = false,
+        string? defaultBonusLabel = null)
     {
         _root = root;
-        _rows = new List<HandwrittenRow>(sheet.Rows);
+        _rows = sheet.Rows.Select(r => r.Clone()).ToList();
         _activeStudents = App.Services.Students.ListActive().Where(s => s.Active && s.DeletedAt is null).ToList();
         _pageImages = sheet.PageImages;
 
@@ -98,7 +110,7 @@ public sealed class HandwrittenReviewDialog
 
         // 分数均值超过 40 的大概率是百分制/150 分制考试，默认按「考试成绩」；加减分小数值默认按「平时分」
         var scoreVals = _rows.Where(r => r.Score.HasValue).Select(r => r.Score!.Value).ToList();
-        _importAsExam = scoreVals.Count > 0 && scoreVals.Average() > 40;
+        _importAsExam = !preferBonusTarget && scoreVals.Count > 0 && scoreVals.Average() > 40;
 
         // ---- 顶部：导入方式与参数 ----
         _targetModeBox = new ComboBox
@@ -154,7 +166,7 @@ public sealed class HandwrittenReviewDialog
 
         _bonusLabelBox = new TextBox
         {
-            Text = "周练加分",
+            Text = defaultBonusLabel ?? "周练加分",
             Header = "加分名称（写进明细）",
             Width = 140,
         };
@@ -179,6 +191,17 @@ public sealed class HandwrittenReviewDialog
         _thresholdInput = new NumberInput { Header = "分数线≥", Value = initialThreshold, Minimum = -100000, Maximum = 100000, BoxWidth = 64 };
         _thresholdDeltaInput = new NumberInput { Header = "达标加", Value = initialThresholdDelta, Minimum = -1000, Maximum = 1000, BoxWidth = 64 };
         _perPointsInput = new NumberInput { Header = "每满多少分", Value = initialPerPoints, Minimum = 1, Maximum = 100000, BoxWidth = 64 };
+        _coefficientInput = new NumberInput
+        {
+            Header = "分数系数 ×",
+            Decimals = 2, // 必须先于 Value 赋值：Clamp 在 Decimals=0 时会把小数四舍五入成整数
+            Step = 0.1,
+            Value = initialCoefficient,
+            Minimum = 0,
+            Maximum = 100,
+            BoxWidth = 64,
+        };
+        _coefficientInput.ValueChanged += _ => ApplyBonusRule();
         _thresholdInput.ValueChanged += _ => ApplyBonusRule();
         _thresholdDeltaInput.ValueChanged += _ => ApplyBonusRule();
         _perPointsInput.ValueChanged += _ => ApplyBonusRule();
@@ -186,6 +209,7 @@ public sealed class HandwrittenReviewDialog
         _bonusFieldsPanel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
         _bonusFieldsPanel.Children.Add(_bonusLabelBox);
         _bonusFieldsPanel.Children.Add(_convertModeBox);
+        _bonusFieldsPanel.Children.Add(_coefficientInput);
         _bonusFieldsPanel.Children.Add(_thresholdInput);
         _bonusFieldsPanel.Children.Add(_thresholdDeltaInput);
         _bonusFieldsPanel.Children.Add(_perPointsInput);
@@ -445,7 +469,7 @@ public sealed class HandwrittenReviewDialog
             RecomputeDelta(r);
             if (r.Kind != ScoreMatchKind.Matched) r.Include = false;
             else if (CurrentMode == BonusConvertMode.Threshold)
-                r.Include = r.Score >= _thresholdInput.Value && r.Delta != 0 && !r.IsDuplicateOfEarlier;
+                r.Include = r.Score is double sc && sc * _coefficientInput.Value >= _thresholdInput.Value && r.Delta != 0 && !r.IsDuplicateOfEarlier;
             else
                 r.Include = r.Score is not null && r.Delta != 0 && !r.IsDuplicateOfEarlier;
         }
@@ -456,7 +480,8 @@ public sealed class HandwrittenReviewDialog
 
     private void RecomputeDelta(HandwrittenRow r)
     {
-        r.Delta = HandwrittenSheetParser.ConvertScore(r.Score, CurrentMode, _thresholdInput.Value, (int)_thresholdDeltaInput.Value, _perPointsInput.Value);
+        r.Delta = HandwrittenSheetParser.ConvertScore(r.Score, CurrentMode, _thresholdInput.Value, (int)_thresholdDeltaInput.Value, _perPointsInput.Value, _coefficientInput.Value);
+
     }
 
     private void SwitchPage(int delta)
@@ -493,6 +518,13 @@ public sealed class HandwrittenReviewDialog
             {
                 args.Cancel = true;
                 ShowError($"这些学生被重复勾选了：{string.Join("、", dups.Take(5))}。一场考试一人只能有一条分，请取消多余行的勾选。");
+                return;
+            }
+            var missingScores = chosen.Where(r => r.Score is null).Select(r => r.Matched!.Name).Distinct().ToList();
+            if (missingScores.Count > 0)
+            {
+                args.Cancel = true;
+                ShowError($"这些学生还没有分数：{string.Join("、", missingScores.Take(6))}。请补上分数再导入，或取消勾选（缺考学生请先取消勾选）。");
                 return;
             }
         }
@@ -635,16 +667,16 @@ public sealed class HandwrittenReviewDialog
 
         var scoreInput = new NumberInput
         {
+            Decimals = 1, // 先于 Value，避免 2.5 分在初始化时被四舍五入成 3
             Value = row.Score ?? 0,
             Minimum = -10000,
             Maximum = 100000,
-            Decimals = 1,
             BoxWidth = 88,
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
 
-        row.Score = scoreInput.Value;
+        if (row.Score is null) scoreInput.SetBlank();
         var deltaInput = new NumberInput
         {
             Value = row.Delta,
@@ -671,8 +703,9 @@ public sealed class HandwrittenReviewDialog
             if (IsExam)
             {
                 hint.Text = row.Matched is null ? "未匹配，请下拉选人" :
-                            !row.Include ? "已取消勾选" : "将写入成绩";
-                hint.Foreground = row.Matched is null ? Pal.Warn : Pal.Secondary;
+                            !row.Include ? "已取消勾选" :
+                            row.Score is null ? "缺分数，请补上或取消勾选" : "将写入成绩";
+                hint.Foreground = (row.Matched is null || (row.Include && row.Score is null)) ? Pal.Warn : Pal.Secondary;
             }
             else if (row.IsDuplicateOfEarlier)
             {
@@ -727,7 +760,7 @@ public sealed class HandwrittenReviewDialog
             row.IsDuplicateOfEarlier = false;
             CloudSheetParser.ApplyRosterMatch(row, _activeStudents);
             RecomputeDelta(row);
-            scoreInput.Value = row.Score ?? scoreInput.Value;
+            if (row.Score is double rs) scoreInput.Value = rs; else scoreInput.SetBlank();
             deltaInput.Value = row.Delta;
             SetComboToStudent(row.Matched);
             row.Include = row.Matched is not null && (IsExam || row.Delta != 0);
@@ -795,7 +828,15 @@ public sealed class HandwrittenReviewDialog
 
         _commitEditors.Add(() =>
         {
-            scoreInput.Commit();
+            if (scoreInput.TryCommitValue(out var sv))
+            {
+                row.Score = sv;
+            }
+            else
+            {
+                row.Score = null;
+                scoreInput.SetBlank();
+            }
             if (!IsExam) deltaInput.Commit();
             RematchFromNameBox();
         });
@@ -803,7 +844,7 @@ public sealed class HandwrittenReviewDialog
         if (IsExam)
         {
             Put(grid, 4, hint);
-            Put(grid, 6, delBtn);
+            Put(grid, 5, delBtn);
         }
         else
         {

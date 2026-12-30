@@ -302,12 +302,11 @@ public sealed partial class DeskSettingsPage : Page
 
     private void BuildNavOrderSection()
     {
-        var body = Section("页面顺序", "只改这台电脑的侧栏排列，不同步到别的机器，也不影响旧版本。");
+        var body = Section("页面顺序", "只改这台电脑的侧栏排列，不同步到别的机器，也不影响旧版本。「事件计数」默认收在杂项页里。");
 
         var seatOn = Services.Settings.SeatEnabled;
-        var fullOrder = PageOrder.Apply(AppNav.Items.Select(i => i.Index), Services.Settings.NavOrder);
+        var visible = AppNav.ForDisplay(seatOn, Services.Settings.NavOrder).Select(i => i.Index).ToList();
         var titles = AppNav.Items.ToDictionary(i => i.Index, i => i.Title);
-        var visible = fullOrder.Where(id => id != AppNav.Seats || seatOn).ToList();
 
         for (var pos = 0; pos < visible.Count; pos++)
         {
@@ -324,8 +323,8 @@ public sealed partial class DeskSettingsPage : Page
             });
 
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            var up = Small("上移", () => MoveNavItem(fullOrder, visible, pos, -1), width: 62);
-            var down = Small("下移", () => MoveNavItem(fullOrder, visible, pos, 1), width: 62);
+            var up = Small("上移", () => MoveNavItem(visible, pos, -1), width: 62);
+            var down = Small("下移", () => MoveNavItem(visible, pos, 1), width: 62);
             up.IsEnabled = pos > 0;
             down.IsEnabled = pos < visible.Count - 1;
             buttons.Children.Add(up);
@@ -335,6 +334,29 @@ public sealed partial class DeskSettingsPage : Page
 
             body.Children.Add(row);
         }
+
+        // 事件计数：默认收在杂项页，也可以一键放回侧栏（放回后就能和别的页面一起排序）
+        var counterInSidebar = visible.Contains(AppNav.Counters);
+        var counterRow = new Grid { ColumnSpacing = 8, Padding = new Thickness(0, 4, 0, 2), MinHeight = 36 };
+        counterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        counterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        counterRow.Children.Add(new TextBlock
+        {
+            Text = counterInSidebar ? "事件计数（当前在侧栏）" : "事件计数（当前收在「杂项」页内）",
+            Style = Styled("DeskSecondaryText"),
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        var toggleCounter = Small(counterInSidebar ? "收进杂项" : "放回侧栏", () =>
+        {
+            var list = visible.Where(x => x != AppNav.Counters).ToList();
+            if (!counterInSidebar) list.Add(AppNav.Counters);
+            Services.Settings.NavOrder = PageOrder.Serialize(list);
+            Shell?.RebuildNavigation();
+            Reload();
+        }, width: 96);
+        Grid.SetColumn(toggleCounter, 1);
+        counterRow.Children.Add(toggleCounter);
+        body.Children.Add(counterRow);
 
         var reset = Small("恢复默认顺序", () =>
         {
@@ -346,20 +368,15 @@ public sealed partial class DeskSettingsPage : Page
         body.Children.Add(reset);
     }
 
-    private void MoveNavItem(List<int> fullOrder, List<int> visible, int visiblePos, int direction)
+    private void MoveNavItem(List<int> visible, int visiblePos, int direction)
     {
         var targetPos = visiblePos + direction;
         if (targetPos < 0 || targetPos >= visible.Count) return;
 
-        var a = visible[visiblePos];
-        var b = visible[targetPos];
-        var ia = fullOrder.IndexOf(a);
-        var ib = fullOrder.IndexOf(b);
-        if (ia < 0 || ib < 0) return;
-
-        fullOrder[ia] = b;
-        fullOrder[ib] = a;
-        Services.Settings.NavOrder = PageOrder.Serialize(fullOrder);
+        var next = visible.ToList();
+        (next[visiblePos], next[targetPos]) = (next[targetPos], next[visiblePos]);
+        // 只保存当前在侧栏显示的项目，收在杂项里的「事件计数」不会因为排序被意外带回侧栏。
+        Services.Settings.NavOrder = PageOrder.Serialize(next);
         Shell?.RebuildNavigation();
         Reload();
     }

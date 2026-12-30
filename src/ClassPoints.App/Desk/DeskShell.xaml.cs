@@ -168,7 +168,8 @@ public sealed partial class DeskShell : UserControl, IShellHost
     private void SelectWithoutNotify(int index)
     {
         _navSyncing = true;
-        if (_navItems.TryGetValue(index, out var item)) Nav.SelectedItem = item;
+        // 页面不在侧栏（如从杂项进入的「事件计数」）时不强行选中任何侧栏项，避免侧栏亮着别的页误导人
+        Nav.SelectedItem = _navItems.TryGetValue(index, out var item) ? item : null;
         _navSyncing = false;
     }
 
@@ -228,7 +229,7 @@ public sealed partial class DeskShell : UserControl, IShellHost
     {
         BuildNavigation();
 
-        if (_index >= 0 && !_navItems.ContainsKey(_index))
+        if (_index == AppNav.Seats && !Services.Settings.SeatEnabled)
         {
             Navigate(AppNav.Settings);
             return;

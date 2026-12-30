@@ -28,4 +28,10 @@ public static class PageOrder
     }
 
     public static string Serialize(IEnumerable<int> ordered) => string.Join(",", ordered.Distinct());
+
+    /// <summary>保存串里是否显式包含某页（用来区分「默认收在杂项」与「用户手动放回侧栏」）。</summary>
+    public static bool HasExplicit(string? rawOrder, int id) =>
+        !string.IsNullOrWhiteSpace(rawOrder) &&
+        rawOrder.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .Any(p => int.TryParse(p, out var v) && v == id);
 }

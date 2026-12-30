@@ -112,8 +112,18 @@ public sealed class NumberInput : StackPanel
     /// <summary>加减一次的幅度。</summary>
     public double Step { get; set; } = 1;
 
-    /// <summary>小数位数。默认 0（分数都是整数）。</summary>
-    public int Decimals { get; set; }
+    private int _decimals;
+
+    /// <summary>小数位数。默认 0（分数都是整数）。改了位数要立刻按新位数重排显示文本，否则框里旧文本会被下次提交覆盖回原值。</summary>
+    public int Decimals
+    {
+        get => _decimals;
+        set
+        {
+            _decimals = value;
+            _box.Text = Format(_value);
+        }
+    }
 
     /// <summary>值。设置时不触发 <see cref="ValueChanged"/> —— 那是用户操作的回调。</summary>
     public double Value
@@ -161,6 +171,29 @@ public sealed class NumberInput : StackPanel
 
     /// <summary>把输入框里的文本定下来。解析不了就退回真正生效的值。</summary>
     public void Commit() => Commit(silent: false);
+
+    /// <summary>框里当前是否有非空白文字（空分数占位显示空白时用来区分「真填了 0」和「还没填」）。</summary>
+    public bool HasText => !string.IsNullOrWhiteSpace(_box.Text);
+
+    /// <summary>把框清空成「待填写」状态，不改内部 Value、不触发 ValueChanged。</summary>
+    public void SetBlank() => _box.Text = "";
+
+    /// <summary>
+    /// 尝试把框内文字提交为数值；空白或非法文字时不回填旧值、不改 Value，返回 false。
+    /// 给「允许暂时留空、但保存前要拦住」的场景用（如成绩缺分不能静默当 0 写库）。
+    /// </summary>
+    public bool TryCommitValue(out double committed)
+    {
+        var raw = (_box.Text ?? "").Trim().Replace("−", "-");
+        if (!double.TryParse(raw, out var parsed) || double.IsNaN(parsed))
+        {
+            committed = _value;
+            return false;
+        }
+        Apply(parsed, notify: true);
+        committed = _value;
+        return true;
+    }
 
     private void Commit(bool silent)
     {

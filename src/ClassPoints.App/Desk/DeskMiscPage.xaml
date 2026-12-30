@@ -10,7 +10,7 @@
 
             <StackPanel Spacing="4">
                 <TextBlock Text="杂项" Style="{StaticResource DeskH1Text}" />
-                <TextBlock Text="手写成绩单转成加分表格，或把表格里的加减分批量记入本周期平时分。"
+                <TextBlock Text="手写成绩单或加减分单（支持正负号）一键识别加分，也可把表格里的加减分批量记入本周期平时分。"
                            Style="{StaticResource DeskSecondaryText}" />
             </StackPanel>
 
@@ -19,9 +19,9 @@
                 <StackPanel Spacing="12">
                     <Grid ColumnSpacing="12">
                         <StackPanel Spacing="2" VerticalAlignment="Center">
-                            <TextBlock Text="手写成绩单识别导入" Style="{StaticResource DeskH2Text}" />
+                            <TextBlock Text="手写成绩单 / 加减分单识别导入" Style="{StaticResource DeskH2Text}" />
                             <TextBlock x:Name="OcrHintText"
-                                       Text="一键识别 PDF 或照片，先弹核对窗口人工检查修正再入库；点取消则只留在下方预览，可导出加分 Excel。"
+                                       Text="支持考试分数单或手写加减分单（+5、-2、扣3 等正负号）。一键识别后先弹核对窗口人工修正再入库；点取消只留预览。"
                                        Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
                         </StackPanel>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8"
@@ -60,6 +60,18 @@
                                    VerticalAlignment="Center" TextWrapping="Wrap" />
                     </StackPanel>
 
+                    <!-- 识别内容类型：原始成绩单 vs 手写加减分单（支持正负号） -->
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <StackPanel Orientation="Horizontal" Spacing="12">
+                            <TextBlock Text="识别内容" Style="{StaticResource DeskBodyText}" VerticalAlignment="Center" />
+                            <ComboBox x:Name="SheetKindBox" MinWidth="340" VerticalAlignment="Center"
+                                      SelectedIndex="0" SelectionChanged="OnSheetKindChanged">
+                                <ComboBoxItem Content="成绩单（识别原始分数，可进考试或折算平时分）" Tag="score" />
+                                <ComboBoxItem Content="手写加减分单（支持 + / − / 扣 正负号，直接加扣分）" Tag="bonus" />
+                            </ComboBox>
+                        </StackPanel>
+                    </Border>
+
                     <!-- 换算规则 -->
                     <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
                         <StackPanel Spacing="10">
@@ -75,6 +87,8 @@
                                 </ComboBox>
                             </StackPanel>
                             <StackPanel x:Name="ConvertParamsPanel" Orientation="Horizontal" Spacing="16">
+                                <controls:NumberInput x:Name="CoefficientBox" Header="分数系数（识别分×系数）"
+                                                      Decimals="2" Step="0.1" Value="1" Minimum="0" Maximum="100" BoxWidth="80" />
                                 <controls:NumberInput x:Name="ThresholdBox" Header="分数线（≥ 加分）"
                                                       Value="60" Minimum="-10000" Maximum="100000" BoxWidth="96" />
                                 <controls:NumberInput x:Name="ThresholdDeltaBox" Header="达标加几分"
@@ -186,6 +200,22 @@
                             <Button Content="关闭预览" Style="{StaticResource DeskButton}"
                                     Click="OnCloseImportClick" />
                         </StackPanel>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+
+            <!-- ===== 三、常用工具（原侧栏辅助功能入口） ===== -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="10">
+                    <TextBlock Text="常用工具" Style="{StaticResource DeskH2Text}" />
+                    <TextBlock Text="「事件计数」默认收在这里，不再占用侧栏位置；需要放回侧栏可在「设置 → 常用 → 页面顺序」调整。"
+                               Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="12">
+                        <Button Content="事件计数 →" Style="{StaticResource DeskPrimaryButton}"
+                                Click="OnOpenCountersClick" AutomationProperties.AutomationId="MiscCountersEntry" />
+                        <Button x:Name="MiscSeatsButton" Content="座位表 →" Style="{StaticResource DeskButton}"
+                                Visibility="Collapsed" Click="OnOpenSeatsClick" />
                     </StackPanel>
                 </StackPanel>
             </Border>
