@@ -1,20 +1,19 @@
 /**
  * 旧周期分数结转清零：让"累计积分"回到只剩当前周期。
  *
- * 为什么需要它：客户端的总评用的是 `CumulativeTotals()`（所有周期相加），
+ * 为什么需要它：仍在教室使用的 1.3.13 总评用的是 `CumulativeTotals()`（所有周期相加），
  * 而老师的口径是"总评只看这个周期"。云端没有"总评"这个字段，唯一能左右它的
  * 就是 entries —— 于是在一个旧周期里给每个学生补一条等额负分，把那一桶抹平。
  *
- * 代价（用户已知并接受）：
- *   - 明细里每人会多一条「周期重置」的负分记录；
- *   - 旧周期的榜单/历史成绩单会变成 0。
- * 等客户端把口径改成"当前周期总分 + 当期考试"之后，这个开关可以关掉：
- *   wrangler secret/vars 里把 CARRYOVER_OLD_PERIODS 设成 "0" 即可，不用改代码。
- *
- * 幂等：抹平之后再算一次，那个周期的合计就是 0，不会再补第二条。
+ * 实现方式（同事务集合式 SQL）：
+ * 这些语句直接拼进调用方写业务流水 / 归档周期的同一个 `DB.batch` 里，排在业务写入与周期状态更新之后执行：
+ *   - 原子：任何一条失败整批回滚，不再出现"流水入库了但结转没跑"；
+ *   - 幂等自愈：HAVING SUM(delta) <> 0 保证抹平后 SUM=0 不再插第二遍；重试 inserted=0 也照跑，
+ *     之前漏抹的会在这次顺手补齐，并发补推靠 D1 写事务串行化读到最新 SUM，不会双重抹平。
+ * 等教室里的 1.3.13 全部升级到 ≥1.3.14 新口径包之后，才能把 CARRYOVER_OLD_PERIODS 设为 "0"。
  */
 import type { Env } from './types';
-import { changeStmt, chunk, now } from './util';
+import { chunk } from './util';
 
 /** 结转行的标记，明细里老师和排查都靠这两个字段认。 */
 const LABEL = '周期重置';
@@ -22,100 +21,64 @@ const NOTE = '上一周期的分数已结转清零，不计入总评';
 const OPERATOR_ID = 'carry-over';
 const OPERATOR_NAME = '系统';
 
-const INSERT = `INSERT INTO entries
-  (id, class_id, batch_id, period_id, student_id, rule_id, rule_label, rule_delta_default,
-   delta, source, note, note_template_id, capped, over_cap, operator_id, operator_name,
-   identify_method, occurred_at, created_at, reverses_entry_id)
-  VALUES (?, ?, ?, ?, ?, NULL, ?, NULL, ?, 'custom', ?, NULL, 0, 0, ?, ?, NULL, ?, ?, NULL)`;
-
 export function carryOverEnabled(env: Env): boolean {
   return (env.CARRYOVER_OLD_PERIODS ?? '1') !== '0';
 }
 
-/** 抹平一个周期：每个学生补一条 -(该周期合计) 的负数。返回补了几条。 */
-export async function carryOverPeriod(
+/**
+ * 生成「插结转负分行 + 给新插结转行补 changelog」的 SQL 语句块。
+ * @param periodIds 指定要抹平的周期 id 列表；传 `null` 表示本班所有 `status <> 'active'` 的周期（换周期/重置用）。
+ * 显式 id 列表按 ≤80 个分块（每块两条语句，语句下标按顺序成对排列）。
+ */
+export function carryOverStmts(
   env: Env,
   classId: string,
-  periodId: string,
-  at = now(),
-): Promise<number> {
-  if (!carryOverEnabled(env)) return 0;
+  periodIds: string[] | null,
+  at: number,
+): D1PreparedStatement[] {
+  if (!carryOverEnabled(env)) return [];
 
-  const rows = await env.DB.prepare(
-    `SELECT student_id AS student_id, SUM(delta) AS total
-       FROM entries
-      WHERE class_id = ? AND period_id = ?
-      GROUP BY student_id
-     HAVING SUM(delta) <> 0`,
-  )
-    .bind(classId, periodId)
-    .all<{ student_id: string; total: number }>();
+  const out: D1PreparedStatement[] = [];
+  const blocks = periodIds === null
+    ? [null]
+    : chunk([...new Set(periodIds.filter((v) => typeof v === 'string' && v.length > 0))], 80);
 
-  const list = rows.results ?? [];
-  if (list.length === 0) return 0;
+  for (const block of blocks) {
+    const inSql = block === null ? '' : `AND e.period_id IN (${block.map(() => '?').join(',')})`;
+    const bindArgs: unknown[] = block === null ? [at, at, classId, classId] : [at, at, classId, ...block, classId];
 
-  const batchId = `carry:${periodId}`;
-  // 一条成立要写两行（流水 + changelog），按 40 人一批，别让单次 batch 过大
-  for (const part of chunk(list, 40)) {
-    const stmts: D1PreparedStatement[] = [];
-    for (const r of part) {
-      const id = crypto.randomUUID();
-      stmts.push(
-        env.DB.prepare(INSERT).bind(
-          id,
-          classId,
-          batchId,
-          periodId,
-          r.student_id,
-          LABEL,
-          -r.total,
-          NOTE,
-          OPERATOR_ID,
-          OPERATOR_NAME,
-          at,
-          at,
-        ),
-        changeStmt(env.DB, classId, 'entries', id, 'upsert', at),
-      );
-    }
-    await env.DB.batch(stmts);
+    // 参数顺序严格对应 SQL 里的 ? 位置：
+    // occurred_at=?, created_at=?, e.class_id=?, [e.period_id IN (...)?,] 子查询 periods.class_id=?
+    const insertSql = `INSERT INTO entries
+  (id, class_id, batch_id, period_id, student_id, rule_id, rule_label, rule_delta_default,
+   delta, source, note, note_template_id, capped, over_cap, operator_id, operator_name,
+   identify_method, occurred_at, created_at, reverses_entry_id)
+SELECT 'co_' || lower(hex(randomblob(15))),
+       e.class_id, 'carry:' || e.period_id, e.period_id, e.student_id,
+       NULL, '${LABEL}', NULL, -SUM(e.delta),
+       'custom', '${NOTE}', NULL, 0, 0, '${OPERATOR_ID}', '${OPERATOR_NAME}',
+       NULL, ?, ?, NULL
+  FROM entries e
+ WHERE e.class_id = ?
+   ${inSql}
+   AND e.period_id IN (SELECT id FROM periods WHERE class_id = ? AND status <> 'active')
+ GROUP BY e.period_id, e.student_id
+HAVING SUM(e.delta) <> 0`;
+
+    out.push(
+      env.DB.prepare(insertSql).bind(...bindArgs),
+      env.DB.prepare(
+        `INSERT INTO changelog (class_id, entity, row_id, op, at)
+SELECT e.class_id, 'entries', e.id, 'upsert', ?
+  FROM entries e
+ WHERE e.class_id = ? AND e.operator_id = '${OPERATOR_ID}' AND e.occurred_at = ?
+   AND NOT EXISTS (
+     SELECT 1 FROM changelog c
+      WHERE c.class_id = e.class_id AND c.entity = 'entries' AND c.row_id = e.id
+   )`,
+      ).bind(at, classId, at),
+    );
   }
 
-  return list.length;
-}
-
-/** 抹平这个班所有"不是当前"的周期（换周期/重置时调，必须在 trimOldPeriods 之前）。 */
-export async function carryOverOldPeriods(env: Env, classId: string, at = now()): Promise<number> {
-  if (!carryOverEnabled(env)) return 0;
-
-  const rows = await env.DB.prepare(
-    `SELECT id FROM periods WHERE class_id = ? AND status <> 'active'`,
-  )
-    .bind(classId)
-    .all<{ id: string }>();
-
-  let n = 0;
-  for (const p of rows.results ?? []) n += await carryOverPeriod(env, classId, p.id, at);
-  return n;
-}
-
-/**
- * 这批流水落进了哪些"已经不是当前"的周期 —— 落进去了就要重新抹平。
- *
- * 典型场景：大屏在换周期之前记了几分、还没推上去，教室那边先点了换周期；
- * 大屏回来补推，那几分就悄悄加进旧周期的累计里，总评又鼓起来了。
- */
-export async function carryOverTouched(env: Env, classId: string, periodIds: string[], at = now()): Promise<number> {
-  if (!carryOverEnabled(env) || periodIds.length === 0) return 0;
-
-  const ids = [...new Set(periodIds)];
-  const rows = await env.DB.prepare(
-    `SELECT id FROM periods WHERE class_id = ? AND status <> 'active' AND id IN (${ids.map(() => '?').join(',')})`,
-  )
-    .bind(classId, ...ids)
-    .all<{ id: string }>();
-
-  let n = 0;
-  for (const p of rows.results ?? []) n += await carryOverPeriod(env, classId, p.id, at);
-  return n;
+  return out;
 }

@@ -85,12 +85,41 @@ export async function pull(env: Env, request: Request): Promise<Response> {
   await fetchById('exam_scores', (ph) => `exam_id || ':' || student_id IN (${ph})`);
   await fetchById('scheme_weights', (ph) => `scheme_id IN (${ph})`);
 
+  // 软删的考试不下发正文：让下面统一的 gone 计算把它的 id 放进 deleted.exams，
+  // 客户端（含 1.3.13）的 ApplyTombstones 会连带删掉本地成绩与折算权重。
+  out.exams = (out.exams as Record<string, unknown>[]).filter((r) => r.deleted_at == null);
+
+  // 存量跨班孤儿考试屏蔽：历史上没查 period 归属时可能写进过「本班 exam 挂别班 period」的行。
+  // 这类行既不下发正文（别的设备本地没这个 period_id，外键会让整页回滚卡死游标），
+  // 也不发墓碑（源头设备本地可能真有同 id 周期，发墓碑会误删它本地的考试）。
+  const orphanExamIds = new Set<string>();
+  {
+    const pids = [...new Set((out.exams as Record<string, unknown>[])
+      .map((r) => (typeof r.period_id === 'string' ? r.period_id : ''))
+      .filter((v) => v.length > 0))];
+    const validPeriods = new Set<string>();
+    for (const part of chunk(pids, 80)) {
+      const ph = part.map(() => '?').join(',');
+      const pres = await env.DB.prepare(`SELECT id FROM periods WHERE class_id = ? AND id IN (${ph})`)
+        .bind(claims.cid, ...part)
+        .all<{ id: string }>();
+      for (const p of pres.results ?? []) validPeriods.add(p.id);
+    }
+    out.exams = (out.exams as Record<string, unknown>[]).filter((r) => {
+      const pid = typeof r.period_id === 'string' ? r.period_id : '';
+      if (pid.length > 0 && validPeriods.has(pid)) return true;
+      if (pid.length > 0) orphanExamIds.add(String(r.id));
+      return false;
+    });
+  }
+
   // 取不回来的行 = 服务端真的没有了（硬删或整批重导覆盖）。
   // 客户端要据此把本地的也删掉，否则会一直留着一份幽灵数据。
   const deleted: Record<string, string[]> = {};
   for (const name of ENTITIES) {
     if (APPEND_ONLY.has(name)) continue;
-    const wanted = [...(ids.get(name) ?? [])];
+    const wanted = [...(ids.get(name) ?? [])]
+      .filter((id) => !(name === 'exams' && orphanExamIds.has(id)));
     if (wanted.length === 0) continue;
     const present = new Set<string>();
     for (const row of out[name] as Record<string, unknown>[]) {

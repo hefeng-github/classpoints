@@ -10,7 +10,7 @@
  */
 import type { Env } from '../types';
 import { requireAuth } from '../auth';
-import { carryOverOldPeriods } from '../carryover';
+import { carryOverStmts } from '../carryover';
 import { trimOldPeriods } from '../trim';
 import {
   HttpError,
@@ -106,14 +106,14 @@ export async function upsertPeriod(env: Env, request: Request): Promise<Response
     changeStmt(env.DB, claims.cid, 'periods', id, 'upsert', at),
   );
 
-  await env.DB.batch(stmts);
+  // 归档旧周期的 UPDATE 已在 stmts 里，结转 SQL 直接排在它后面进同一个 batch（原子）；
+  // batch 完成后再 trimOldPeriods（顺序不能反：trim 之后旧流水在云端就没了）。
+  const carryAt = stmts.length;
+  const carryBlock = archivesOthers ? carryOverStmts(env, claims.cid, null, at) : [];
+  stmts.push(...carryBlock);
 
-  // 归档了旧周期之后，先把旧周期的分数结转清零（总评只看当前周期），
-  // 再裁掉翻篇太久的周期明细（云端只留最近 4 个）。
-  //
-  // 顺序不能反：trim 之后旧流水在云端就没了，算不出每人该抹多少；
-  // 而客户端本地还留着原行 + 结转行，两边合计正好是 0。
-  const carried = archivesOthers ? await carryOverOldPeriods(env, claims.cid, at) : 0;
+  const results = await env.DB.batch(stmts);
+  const carried = carryBlock.length > 0 ? (results[carryAt]?.meta?.changes ?? 0) : 0;
   const trimmed = archivesOthers ? await trimOldPeriods(env, claims.cid) : { dropped: [] };
 
   return json({ ok: true, id, status, classId: claims.cid, carried, trimmed: trimmed.dropped });
@@ -169,7 +169,7 @@ export async function resetPeriod(env: Env, request: Request): Promise<Response>
   const id = requireString(dto.id, 'id', 40);
   const at = now();
 
-  await env.DB.batch([
+  const stmts: D1PreparedStatement[] = [
     env.DB.prepare("UPDATE periods SET status = 'archived', end_at = COALESCE(end_at, ?) WHERE class_id = ? AND status = 'active'")
       .bind(at, claims.cid),
     env.DB.prepare(
@@ -186,12 +186,15 @@ export async function resetPeriod(env: Env, request: Request): Promise<Response>
     changeStmt(env.DB, claims.cid, 'periods', id, 'upsert', at),
     env.DB.prepare('UPDATE reset_tokens SET committed_at = ? WHERE token = ?').bind(at, token),
     env.DB.prepare('UPDATE classes SET resetting = 0 WHERE id = ?').bind(claims.cid),
-  ]);
+  ];
+  const carryAt = stmts.length;
+  const carryBlock = carryOverStmts(env, claims.cid, null, at);
+  stmts.push(...carryBlock);
 
-  // 和 rollover 同一条规则：先把旧周期结转清零，再裁掉翻篇太久的明细。
-  // 这个分支以前漏了 trim，走 /periods/reset 重置的班，旧周期会一直累在库里 ——
-  // 看起来"没超上限"，其实每轮拉取和索引都在替几年前的数据付钱。
-  const carried = await carryOverOldPeriods(env, claims.cid, at);
+  const results = await env.DB.batch(stmts);
+
+  // 和 rollover 同一条规则：归档 UPDATE + 结转清零在同一 batch，之后再 trim 翻篇太久的明细。
+  const carried = carryBlock.length > 0 ? (results[carryAt]?.meta?.changes ?? 0) : 0;
   const trimmed = await trimOldPeriods(env, claims.cid);
 
   return json({ ok: true, periodId: id, committedAt: at, carried, trimmed: trimmed.dropped });
