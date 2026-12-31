@@ -8,7 +8,7 @@ public sealed record AdvancedExportRow(string Name, string StudentNo, string Raw
 /// <summary>高级加分计算结果导出（导出的是本机文件，不碰数据库、不触发同步）。</summary>
 public static class AdvancedBonusExport
 {
-    public static byte[] Build(string formula, string periodName, IReadOnlyList<AdvancedMetric> metrics, IEnumerable<AdvancedExportRow> rows)
+    public static byte[] Build(string formula, string periodName, IReadOnlyList<AdvancedMetric> metrics, IEnumerable<AdvancedExportRow> rows, string? extraNotes = null)
     {
         using var wb = new XLWorkbook();
         var ws = wb.Worksheets.Add("高级加分结果");
@@ -48,8 +48,16 @@ public static class AdvancedBonusExport
         info.Cell(4, 2).Value = formula;
         info.Cell(5, 1).Value = "说明";
         info.Cell(5, 2).Value = "原始导入数据只保存在老师本机；导出的 Excel 也不会自动同步。";
+        var nextRow = 6;
+        if (!string.IsNullOrWhiteSpace(extraNotes))
+        {
+            nextRow++;
+            info.Cell(nextRow, 1).Value = "规则白话说明";
+            info.Cell(nextRow, 2).Value = extraNotes;
+            info.Cell(nextRow, 2).Style.Alignment.WrapText = true;
+        }
 
-        var rowIdx = 7;
+        var rowIdx = Math.Max(7, nextRow + 2);
         info.Cell(rowIdx, 1).Value = "变量代号";
         info.Cell(rowIdx, 2).Value = "变量含义";
         info.Cell(rowIdx, 1).Style.Font.Bold = true;

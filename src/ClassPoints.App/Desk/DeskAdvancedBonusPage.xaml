@@ -109,7 +109,7 @@
                     <Border x:Name="VariablesPanelBorder" Background="{ThemeResource CardBgBrush}"
                             CornerRadius="8" Padding="12,10" Visibility="Collapsed">
                         <StackPanel Spacing="6">
-                            <TextBlock Text="可用变量（点一下插入到公式光标处；别名也可以直接写进公式）"
+                            <TextBlock Text="可用科目 / 数据变量（点一下放进公式里）"
                                        Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
                             <controls:WrapPanel x:Name="VariablesWrapPanel" Orientation="Horizontal" />
                         </StackPanel>
@@ -122,20 +122,20 @@
                 <StackPanel Spacing="12">
                     <StackPanel Spacing="2">
                         <TextBlock Text="2. 公式运算与折算成加减分" Style="{StaticResource DeskH2Text}" />
-                        <TextBlock Text="支持 + - * / ^、括号、比较（&gt; &lt; = 等）以及 IF、AVERAGE、SUM、MIN、MAX、ROUND 等函数；中文别名和 [别名] 都能写。"
+                        <TextBlock Text="看不懂字母公式也没关系：默认用「图形积木」点科目、点加减乘除拼算式，下面会用大白话和某位同学的真实分数演示怎么算。"
                                    Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
                     </StackPanel>
 
-                    <Grid ColumnSpacing="10">
+                    <Grid ColumnSpacing="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*" />
                             <ColumnDefinition Width="Auto" />
                         </Grid.ColumnDefinitions>
-                        <TextBox x:Name="FormulaBox" Grid.Column="0" FontSize="18"
-                                 FontFamily="Consolas" MinHeight="46"
-                                 PlaceholderText="例如：AVERAGE(A,B) * 0.2  或  (A+B)/2  或  IF(A>=90, 5, 1)"
-                                 TextChanged="OnFormulaTextChanged"
-                                 AutomationProperties.AutomationId="AdvFormulaBox" />
+                        <SelectorBar x:Name="FormulaModeBar" Grid.Column="0" SelectionChanged="OnFormulaModeChanged"
+                                     AutomationProperties.AutomationId="AdvFormulaModeBar">
+                            <SelectorBarItem x:Name="VisualModeItem" Text="图形积木（点选拼装，推荐）" Tag="visual" IsSelected="True" />
+                            <SelectorBarItem Text="直接写文本公式" Tag="text" />
+                        </SelectorBar>
                         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                             <Button Content="计算预览" Style="{StaticResource DeskPrimaryButton}"
                                     Click="OnCalculateClick" AutomationProperties.AutomationId="AdvCalcButton" />
@@ -144,20 +144,99 @@
                         </StackPanel>
                     </Grid>
 
-                    <controls:WrapPanel x:Name="FormulaButtonsWrap" Orientation="Horizontal" />
+                    <!-- 图形积木模式 -->
+                    <StackPanel x:Name="VisualFormulaPanel" Spacing="10">
+                        <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                            <StackPanel Spacing="8">
+                                <TextBlock Text="① 点下面的科目/数据卡片放进公式（卡片上直接写中文名）："
+                                           Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+                                <controls:WrapPanel x:Name="VisualVariablePalette" Orientation="Horizontal" />
+                            </StackPanel>
+                        </Border>
+
+                        <TextBlock Text="② 你的公式积木（竖线「┃」表示接下来插在哪里；点任意积木可选中它）："
+                                   Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+                        <Border BorderBrush="{ThemeResource CardStrokeBrush}" BorderThickness="1.5"
+                                CornerRadius="8" Padding="10" MinHeight="64" Background="{ThemeResource CardBgBrush}">
+                            <controls:WrapPanel x:Name="FormulaBlocksWrap" Orientation="Horizontal" />
+                        </Border>
+
+                        <!-- 选中积木后的编辑条 -->
+                        <Border x:Name="SelectedBlockBar" BorderBrush="{ThemeResource CardStrokeBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10,8" Visibility="Collapsed">
+                            <controls:WrapPanel Orientation="Horizontal">
+                                <TextBlock x:Name="SelectedBlockLabel" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" Margin="0,0,10,6" />
+                                <TextBox x:Name="BlockNumberEditBox" Width="92" Margin="0,0,8,6"
+                                         VerticalAlignment="Center" Visibility="Collapsed"
+                                         AutomationProperties.AutomationId="AdvBlockValueBox"
+                                         AutomationProperties.Name="选中数字积木的新值" />
+                                <Button x:Name="BlockNumberApplyBtn" Content="改这个数字" Margin="0,0,12,6"
+                                        Style="{StaticResource DeskButton}" Click="OnApplyBlockNumberClick"
+                                        AutomationProperties.AutomationId="AdvBlockValueApply" />
+                                <ComboBox x:Name="BlockVarPickBox" MinWidth="150" Margin="0,0,8,6"
+                                          VerticalAlignment="Center" Visibility="Collapsed"
+                                          SelectionChanged="OnBlockVarPickChanged"
+                                          AutomationProperties.AutomationId="AdvBlockVarBox" />
+                                <Button Content="删除这一块" Margin="0,0,8,6" Style="{StaticResource DeskButton}"
+                                        Click="OnDeleteSelectedBlockClick" AutomationProperties.AutomationId="AdvDeleteBlockButton" />
+                                <Button Content="取消选中" Margin="0,0,0,6" Style="{StaticResource DeskButton}"
+                                        Click="OnClearBlockSelectionClick" />
+                            </controls:WrapPanel>
+                        </Border>
+
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="运算符号与数字（插在竖线位置）：" Style="{StaticResource DeskSecondaryText}" />
+                            <controls:WrapPanel x:Name="VisualOperatorPalette" Orientation="Horizontal" />
+                        </StackPanel>
+                        <StackPanel Spacing="4">
+                            <TextBlock Text="平均值、条件判断等常用块（插入后竖线自动停在括号里面，接着点科目即可）："
+                                       Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                            <controls:WrapPanel x:Name="VisualFunctionPalette" Orientation="Horizontal" />
+                        </StackPanel>
+                    </StackPanel>
+
+                    <!-- 文本公式模式 -->
+                    <StackPanel x:Name="TextFormulaPanel" Spacing="10" Visibility="Collapsed">
+                        <TextBox x:Name="FormulaBox" FontSize="18" FontFamily="Consolas" MinHeight="46"
+                                 PlaceholderText="例如：AVERAGE(A,B) * 0.2  或  (A+B)/2  或  IF(A>=90, 5, 1)"
+                                 TextChanged="OnFormulaTextChanged"
+                                 AutomationProperties.AutomationId="AdvFormulaBox" />
+                        <controls:WrapPanel x:Name="FormulaButtonsWrap" Orientation="Horizontal" />
+                    </StackPanel>
+
+                    <!-- 大白话解读 + 学生代入演算（两种模式都显示） -->
+                    <Border Background="{ThemeResource AccentBgBrush}" CornerRadius="8" Padding="14,12">
+                        <StackPanel Spacing="8">
+                            <TextBlock x:Name="PlainLanguageText" FontSize="15" FontWeight="SemiBold"
+                                       TextWrapping="Wrap" Text="计算结果 = …"
+                                       AutomationProperties.AutomationId="AdvPlainLanguageText" />
+                            <StackPanel Orientation="Horizontal" Spacing="8">
+                                <TextBlock Text="拿这位同学试算：" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" />
+                                <ComboBox x:Name="SampleStudentBox" MinWidth="170" VerticalAlignment="Center"
+                                          SelectionChanged="OnSampleStudentChanged"
+                                          AutomationProperties.AutomationId="AdvSampleStudentBox" />
+                            </StackPanel>
+                            <TextBlock x:Name="SampleTraceText" Style="{StaticResource DeskBodyText}"
+                                       TextWrapping="Wrap" Text=""
+                                       AutomationProperties.AutomationId="AdvSampleTraceText" />
+                        </StackPanel>
+                    </Border>
 
                     <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
                         <StackPanel Spacing="10">
                             <controls:WrapPanel Orientation="Horizontal">
                                 <TextBlock Text="折算方式" Style="{StaticResource DeskBodyText}"
                                            VerticalAlignment="Center" Margin="0,0,8,8" />
-                                <ComboBox x:Name="ConvertModeBox" MinWidth="210" Margin="0,0,16,8"
+                                <ComboBox x:Name="ConvertModeBox" MinWidth="270" Margin="0,0,16,8"
                                           VerticalAlignment="Center" SelectionChanged="OnConvertParamChanged"
                                           AutomationProperties.AutomationId="AdvConvertModeBox">
                                     <ComboBoxItem Content="计算结果直接作加减分" Tag="Direct" />
                                     <ComboBoxItem Content="结果 × 系数 + 偏移" Tag="ScaleOffset" />
                                     <ComboBoxItem Content="达到分数线加分/扣分" Tag="Threshold" />
                                     <ComboBoxItem Content="每满 N 分加/扣 M 分" Tag="PerPoints" />
+                                    <ComboBoxItem Content="按某表分数的排名段区分运算" Tag="RankBands" />
                                 </ComboBox>
                                 <TextBlock Text="缺失数据" Style="{StaticResource DeskBodyText}"
                                            VerticalAlignment="Center" Margin="0,0,8,8" />
@@ -191,13 +270,54 @@
                                 <controls:NumberInput x:Name="PerPointsInput" Header="每满多少分（N）" />
                                 <controls:NumberInput x:Name="PerBonusInput" Header="加/扣几分（M）" />
                             </controls:WrapPanel>
+
+                            <!-- 按某表分数排名段区分运算 -->
+                            <StackPanel x:Name="RankBandsPanel" Spacing="10" Visibility="Collapsed">
+                                <controls:WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="按哪张表的分数排名：" Style="{StaticResource DeskBodyText}"
+                                               VerticalAlignment="Center" Margin="0,0,8,8" />
+                                    <ComboBox x:Name="RankMetricBox" MinWidth="230" Margin="0,0,16,8"
+                                              VerticalAlignment="Center" SelectionChanged="OnRankMetricChanged"
+                                              AutomationProperties.AutomationId="AdvRankMetricBox" />
+                                    <TextBlock Text="排名顺序：" Style="{StaticResource DeskBodyText}"
+                                               VerticalAlignment="Center" Margin="0,0,8,8" />
+                                    <ComboBox x:Name="RankOrderBox" MinWidth="240" Margin="0,0,0,8"
+                                              VerticalAlignment="Center" SelectionChanged="OnRankOrderChanged"
+                                              AutomationProperties.AutomationId="AdvRankOrderBox">
+                                        <ComboBoxItem Content="分数高的排第 1 名（成绩表常用）" Tag="HighToLow" />
+                                        <ComboBoxItem Content="分数低的排第 1 名（扣分/用时表）" Tag="LowToHigh" />
+                                    </ComboBox>
+                                </controls:WrapPanel>
+
+                                <controls:WrapPanel Orientation="Horizontal">
+                                    <Button Content="前10名 / 11~30名 / 其余" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                            Click="OnRankPresetTop10Click" AutomationProperties.AutomationId="AdvRankPresetTop10" />
+                                    <Button Content="按全班人数三等分" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                            Click="OnRankPresetThirdsClick" AutomationProperties.AutomationId="AdvRankPresetThirds" />
+                                    <Button Content="＋ 加一段" Margin="0,0,0,8" Style="{StaticResource DeskPrimaryButton}"
+                                            Click="OnRankAddBandClick" AutomationProperties.AutomationId="AdvRankAddBandButton" />
+                                </controls:WrapPanel>
+
+                                <TextBlock Text="每一段单独设算法：名次区间填整数；同分并列同名次（如两人并列第 1，下一名是第 3）。如果两段名次重叠，排在上面的一段优先。"
+                                           Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                                <StackPanel x:Name="RankBandsListPanel" Spacing="8" />
+
+                                <controls:WrapPanel Orientation="Horizontal">
+                                    <TextBlock Text="未排名学生（该表缺考/未匹配上）固定加减分：" Style="{StaticResource DeskBodyText}"
+                                               VerticalAlignment="Center" Margin="0,0,8,6" />
+                                    <controls:NumberInput x:Name="UnrankedDeltaInput" Margin="0,0,8,6" />
+                                    <TextBlock Text="（留 0 表示不给分；非 0 时也默认不自动勾选，防误扣）" Style="{StaticResource DeskSecondaryText}"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" />
+                                </controls:WrapPanel>
+                                <TextBlock x:Name="RankBandHintText" Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                            </StackPanel>
                         </StackPanel>
                     </Border>
 
                     <TextBlock x:Name="FormulaStatusText" Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
                     <StackPanel Orientation="Horizontal" Spacing="16">
                         <TextBlock x:Name="DraftStatusText" Style="{StaticResource DeskSecondaryText}" />
-                        <Button Content="恢复按公式默认勾选" Style="{StaticResource DeskButton}" Height="28"
+                        <Button Content="恢复按规则默认勾选" Style="{StaticResource DeskButton}" Height="28"
                                 FontSize="12" Click="OnResetSelectionClick" />
                     </StackPanel>
                 </StackPanel>

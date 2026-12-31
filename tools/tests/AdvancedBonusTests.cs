@@ -293,6 +293,124 @@ internal static class AdvancedBonusTests
                     new AdvancedMetric { Code = "A" }, new AdvancedMetric { Code = "B" }, new AdvancedMetric { Code = "C" }
                 ]) == "AVERAGE(A,B,C)");
 
+            // 图形积木：分词显示中文、重组后计算结果不变、半成品不抛异常
+            var fm = new List<AdvancedMetric>
+            {
+                new() { Id = "m1", Code = "A", Label = "语文作文" },
+                new() { Id = "m2", Code = "B", Label = "数学测验" },
+            };
+            var toks = AdvancedFormula.TokenizeForDisplay("AVERAGE(A, B) * 0.2 + 数学测验", fm);
+            Check("图形积木：代号与中文别名都显示中文名积木",
+                toks.Where(t => t.Kind == AdvancedFormulaTokenKind.Variable).All(t => t.Display == "语文作文" || t.Display == "数学测验")
+                && toks.Any(t => t.Kind == AdvancedFormulaTokenKind.Function && t.Display == "平均值"));
+            var joined = AdvancedFormula.JoinTokens(toks);
+            Check("图形积木：积木拼回公式后可正常编译求值",
+                AdvancedFormula.Compile(joined, fm).Success
+                && AdvancedFormula.Compile(joined, fm).Program!.Evaluate(new Dictionary<string, double?> { ["m1"] = 80, ["m2"] = 100 }, false).Value == 118);
+            // 删掉中间一块再拼回也不抛错
+            toks.RemoveAt(3);
+            var removedJoined = AdvancedFormula.JoinTokens(toks);
+            Check("图形积木：删除一块后剩余 token 仍可安全拼接", removedJoined.Length > 0);
+            var badToks = AdvancedFormula.TokenizeForDisplay("A + [未闭合 * 99 @", fm);
+            Check("图形积木：括号未闭合或陌生字符分词不抛异常且能标出未知块",
+                badToks.Count > 0 && badToks.Any(t => t.Kind == AdvancedFormulaTokenKind.Unknown));
+
+            var descAvg = AdvancedFormula.DescribeChinese("AVERAGE(A,B)*0.2", fm);
+            Check("大白话解读：显示中文科目名且出现平均值说法，不露英文代号",
+                descAvg.Contains("语文作文") && descAvg.Contains("数学测验") && descAvg.Contains("平均值") && !descAvg.Contains("AVG"));
+            var descIf = AdvancedFormula.DescribeChinese("IF(B>=90, 10, -2)", fm);
+            Check("大白话解读：IF 翻译成「如果…就取…否则…」条件句",
+                descIf.Contains("如果") && descIf.Contains("≥") && descIf.Contains("否则"));
+            var subText = AdvancedFormula.SubstituteValues("AVERAGE(A,B)", fm, new Dictionary<string, double?> { ["m1"] = 80, ["m2"] = null });
+            Check("学生代入试算：变量替换成该生分数，缺失显示「缺失」",
+                subText.Contains("80") && subText.Contains("缺失"));
+
+            // 排名段区分运算：同分并列同名次、多种段内算法、缺考/漏段处理、纯分段不依赖公式
+            var rankStudents = Enumerable.Range(1, 6).Select(i => new Student { Id = $"r{i}", Name = $"学生{i}", StudentNo = i.ToString(), Active = true }).ToList();
+            var scoreMap = new Dictionary<string, double?>
+            {
+                ["r1"] = 100, ["r2"] = 90, ["r3"] = 90, ["r4"] = 70, ["r5"] = 50, ["r6"] = null,
+            };
+            var rankVals = new Dictionary<string, Dictionary<string, double?>> { ["m2"] = scoreMap };
+            var rankWs = new AdvancedBonusWorkspace
+            {
+                Metrics = fm.Select(m => m.Clone()).ToList(),
+                ConvertMode = AdvancedConvertMode.RankBands,
+                RankMetricId = "m2",
+                RankOrder = AdvancedRankOrder.HighToLow,
+                Formula = "A+", // 故意写错公式：纯固定分/系数分段不应被公式错误拖死
+                RoundMode = AdvancedRoundMode.AwayFromZero,
+                RankBands =
+                [
+                    new() { FromRank = 1, ToRank = 1, Action = AdvancedRankBandAction.FixedDelta, Value = 20 },
+                    new() { FromRank = 2, ToRank = 3, Action = AdvancedRankBandAction.ScoreTimesFactor, Value = 0.1 },
+                    new() { FromRank = 4, ToRank = 0, Action = AdvancedRankBandAction.Skip, Value = 0 },
+                ],
+            };
+            var rSum = AdvancedBonusEngine.Calculate(rankWs, rankVals, rankStudents);
+            Check("排名段：纯分段模式不依赖公式语法，并列第2后下一名是第4",
+                rSum.CompileError is null && rSum.ConfigError is null
+                && rSum.Rows.First(r => r.StudentId == "r1").Rank == 1
+                && rSum.Rows.First(r => r.StudentId == "r2").Rank == 2
+                && rSum.Rows.First(r => r.StudentId == "r3").Rank == 2
+                && rSum.Rows.First(r => r.StudentId == "r4").Rank == 4
+                && rSum.Rows.First(r => r.StudentId == "r5").Rank == 5);
+            Check("排名段：不同分段分别按固定分、表内分数×系数、不加分计算",
+                rSum.Rows.First(r => r.StudentId == "r1").ComputedDelta == 20
+                && rSum.Rows.First(r => r.StudentId == "r2").ComputedDelta == 9
+                && rSum.Rows.First(r => r.StudentId == "r3").ComputedDelta == 9
+                && rSum.Rows.First(r => r.StudentId == "r4").ComputedDelta == 0
+                && !rSum.Rows.First(r => r.StudentId == "r4").Include
+                && rSum.Rows.First(r => r.StudentId == "r2").StatusText.Contains("第 2 名"));
+            Check("排名段：缺考未排名学生默认不处理；设固定扣分时也默认不勾选防误扣",
+                !rSum.Rows.First(r => r.StudentId == "r6").CanCalculate
+                && !rSum.Rows.First(r => r.StudentId == "r6").Include);
+            rankWs.UnrankedDelta = -5;
+            var rUnrank = AdvancedBonusEngine.Calculate(rankWs, rankVals, rankStudents);
+            Check("排名段：未排名固定扣 5 分生效但不自动勾选",
+                rUnrank.Rows.First(r => r.StudentId == "r6").CanCalculate
+                && rUnrank.Rows.First(r => r.StudentId == "r6").ComputedDelta == -5
+                && !rUnrank.Rows.First(r => r.StudentId == "r6").Include);
+            rankWs.UnrankedDelta = 0;
+
+            rankWs.RankOrder = AdvancedRankOrder.LowToHigh;
+            var rLow = AdvancedBonusEngine.Calculate(rankWs, rankVals, rankStudents);
+            Check("排名段：分数低者排第 1（适合扣分表/用时表）", rLow.Rows.First(r => r.StudentId == "r5").Rank == 1);
+            rankWs.RankOrder = AdvancedRankOrder.HighToLow;
+
+            // 区间漏段与 FormulaTimesFactor 引用公式结果
+            var gapWs = rankWs.Clone();
+            gapWs.RankBands = [new AdvancedRankBand { FromRank = 1, ToRank = 2, Action = AdvancedRankBandAction.FixedDelta, Value = 5 }];
+            var rGap = AdvancedBonusEngine.Calculate(gapWs, rankVals, rankStudents);
+            Check("排名段：没落入任何分段的学生不自动入账并说明原因",
+                !rGap.Rows.First(r => r.StudentId == "r4").CanCalculate && rGap.Rows.First(r => r.StudentId == "r4").StatusText.Contains("不在任何分段"));
+
+            var fBandWs = new AdvancedBonusWorkspace
+            {
+                Metrics = fm.Select(m => m.Clone()).ToList(),
+                Formula = "B * 0.5",
+                ConvertMode = AdvancedConvertMode.RankBands,
+                RankMetricId = "m2",
+                RankBands = [new AdvancedRankBand { FromRank = 2, ToRank = 0, Action = AdvancedRankBandAction.FormulaTimesFactor, Value = 0.2 }],
+            };
+            var rF = AdvancedBonusEngine.Calculate(fBandWs, rankVals, rankStudents);
+            Check("排名段：某段按公式结果×系数折算（数学90×0.5×0.2=9）",
+                rF.Rows.First(r => r.StudentId == "r2").ComputedDelta == 9);
+
+            var badCfgWs = rankWs.Clone();
+            badCfgWs.RankBands = [new AdvancedRankBand { FromRank = 10, ToRank = 5 }];
+            Check("排名段：起始大于结束名次给出明确配置错误",
+                AdvancedBonusEngine.Calculate(badCfgWs, rankVals, rankStudents).ConfigError is not null);
+
+            // JSON 兼容：新字段随草稿保存/恢复，旧草稿 JSON 缺字段也不出错
+            var jsonRank = AdvancedBonusJson.Deserialize(AdvancedBonusJson.Serialize(rankWs))!;
+            Check("排名段草稿 JSON 持久化：ConvertMode 与 RankBands 完整往返",
+                jsonRank.ConvertMode == AdvancedConvertMode.RankBands && jsonRank.RankBands.Count == 3
+                && jsonRank.RankMetricId == "m2" && jsonRank.RankOrder == AdvancedRankOrder.HighToLow);
+            var oldJson = "{\"Version\":1,\"Formula\":\"A+B\",\"ConvertMode\":1}";
+            var oldBack = AdvancedBonusJson.Deserialize(oldJson)!;
+            Check("旧草稿 JSON 反序列化自动带默认排名段配置", oldBack.RankBands != null && oldBack.ConvertMode == AdvancedConvertMode.ScaleOffset);
+
             // Excel 导出
             var xlsx = AdvancedBonusExport.Build("A+B", "第1周期", [cA],
                 [new AdvancedExportRow("张三", "01", "74", "+15", "可入账", "A+B")]);

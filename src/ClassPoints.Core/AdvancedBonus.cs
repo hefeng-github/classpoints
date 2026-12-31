@@ -33,6 +33,40 @@ public enum AdvancedConvertMode
     ScaleOffset = 1,
     Threshold = 2,
     PerPoints = 3,
+    /// <summary>按参照列（某表分数）的名次所在区间，采用不同的加减分算法。</summary>
+    RankBands = 4,
+}
+
+public enum AdvancedRankOrder
+{
+    /// <summary>分数高者名次靠前（第 1 名最高分）。</summary>
+    HighToLow = 0,
+    /// <summary>分数低者名次靠前（适合扣分表、用时表等「越低越好」的数据）。</summary>
+    LowToHigh = 1,
+}
+
+public enum AdvancedRankBandAction
+{
+    /// <summary>本段每人固定加/扣分（Value 为分值，可负）。</summary>
+    FixedDelta = 0,
+    /// <summary>按参照表自己的分数 × 系数（Value）+ 偏移（Offset）。</summary>
+    ScoreTimesFactor = 1,
+    /// <summary>按上方公式算出的结果 × 系数（Value）+ 偏移（Offset）。</summary>
+    FormulaTimesFactor = 2,
+    /// <summary>本段不加不减（0 分，默认不勾选）。</summary>
+    Skip = 3,
+}
+
+public sealed class AdvancedRankBand
+{
+    public int FromRank { get; set; } = 1;
+    /// <summary>结束名次（含）；0 表示「到最后一名（不限人数）」。</summary>
+    public int ToRank { get; set; } = 10;
+    public AdvancedRankBandAction Action { get; set; } = AdvancedRankBandAction.FixedDelta;
+    public double Value { get; set; } = 10;
+    public double Offset { get; set; }
+
+    public AdvancedRankBand Clone() => (AdvancedRankBand)MemberwiseClone();
 }
 
 public static class AdvancedExistingKinds
@@ -152,6 +186,13 @@ public sealed class AdvancedBonusWorkspace
     public double FailDelta { get; set; }
     public double PerPoints { get; set; } = 10;
     public double PerBonus { get; set; } = 1;
+
+    /// <summary>ConvertMode == RankBands 时，按哪个变量（某张表的分数列）的名次分段。</summary>
+    public string? RankMetricId { get; set; }
+    public AdvancedRankOrder RankOrder { get; set; } = AdvancedRankOrder.HighToLow;
+    public List<AdvancedRankBand> RankBands { get; set; } = [];
+    /// <summary>参照表里缺考/没匹配上、因而没名次的学生：0=不处理（默认不勾），非 0=给固定加减分但仍默认不勾选。</summary>
+    public double UnrankedDelta { get; set; }
 
     public string BonusLabel { get; set; } = "综合表现加分";
     public long UpdatedAt { get; set; }
@@ -645,6 +686,8 @@ public sealed class AdvancedResultRow
     public string StudentNo { get; set; } = "";
     public string SeatText { get; set; } = "";
     public double? RawValue { get; set; }
+    /// <summary>RankBands 模式下在参照列中的名次（同分并列同名次）。</summary>
+    public int? Rank { get; set; }
     public int ComputedDelta { get; set; }
     public bool CanCalculate { get; set; }
     public bool HasAnyInput { get; set; }
@@ -663,6 +706,8 @@ public sealed class AdvancedCalculationSummary
     public required List<AdvancedResultRow> Rows { get; init; }
     public int ComputableCount => Rows.Count(r => r.CanCalculate && r.HasAnyInput);
     public string? CompileError { get; init; }
+    /// <summary>排名段配置本身有误（如没选参照列、名次区间倒置）时的提示，区别于公式语法错误。</summary>
+    public string? ConfigError { get; init; }
     public IReadOnlyList<string> ReferencedMetricIds { get; init; } = [];
 }
 
@@ -735,14 +780,73 @@ public static class AdvancedBonusEngine
         AdvancedBonusWorkspace ws, IReadOnlyDictionary<string, Dictionary<string, double?>> valuesByMetricId,
         IReadOnlyList<Student> students)
     {
-        ws.EnsureDefaultFormula();
-        var compiled = AdvancedFormula.Compile(ws.Formula, ws.Metrics);
-        if (!compiled.Success || compiled.Program is null)
+        var rankMode = ws.ConvertMode == AdvancedConvertMode.RankBands;
+        var needFormula = !rankMode || ws.RankBands.Any(b => b.Action == AdvancedRankBandAction.FormulaTimesFactor);
+        if (needFormula) ws.EnsureDefaultFormula();
+
+        AdvancedFormulaProgram? program = null;
+        IReadOnlyList<string> refIds = [];
+        if (needFormula)
         {
-            return new AdvancedCalculationSummary { Rows = [], CompileError = compiled.Error, ReferencedMetricIds = compiled.ReferencedMetricIds };
+            var compiled = AdvancedFormula.Compile(ws.Formula, ws.Metrics);
+            if (!compiled.Success || compiled.Program is null)
+                return new AdvancedCalculationSummary { Rows = [], CompileError = compiled.Error, ReferencedMetricIds = compiled.ReferencedMetricIds };
+            program = compiled.Program;
+            refIds = compiled.ReferencedMetricIds;
+        }
+        else
+        {
+            var c = AdvancedFormula.Compile(ws.Formula, ws.Metrics);
+            refIds = c.ReferencedMetricIds;
         }
 
-        var refIds = compiled.ReferencedMetricIds;
+        string rankLabel = "";
+        Dictionary<string, (int Rank, double Score)>? ranks = null;
+        string? configError = null;
+        if (rankMode)
+        {
+            var rm = ws.Metrics.FirstOrDefault(m => m.Id == ws.RankMetricId);
+            if (rm is null)
+            {
+                configError = "请先选择「按哪张表的分数排名」（下方第一个下拉框）。";
+            }
+            else
+            {
+                rankLabel = string.IsNullOrWhiteSpace(rm.Label) ? rm.Code : rm.Label;
+                for (var i = 0; i < ws.RankBands.Count; i++)
+                {
+                    var b = ws.RankBands[i];
+                    if (b.FromRank < 1 || (b.ToRank != 0 && b.ToRank < b.FromRank))
+                    {
+                        configError = $"第 {i + 1} 段名次区间不对（起始 {b.FromRank}，结束 {b.ToRank}）。结束名次要么不小于起始名次，要么勾「到最后」。";
+                        break;
+                    }
+                }
+            }
+
+            if (configError is null)
+            {
+                var rankMap = valuesByMetricId.TryGetValue(rm!.Id, out var rmv) ? rmv : null;
+                ranks = new Dictionary<string, (int, double)>(StringComparer.Ordinal);
+                var scored = students
+                    .Where(s => s.Active && s.DeletedAt is null)
+                    .Select(s => (s.Id, Score: rankMap is not null && rankMap.TryGetValue(s.Id, out var v) && v is double d && !double.IsNaN(d) ? d : (double?)null))
+                    .Where(x => x.Score.HasValue)
+                    .Select(x => (x.Id, Score: x.Score!.Value))
+                    .OrderByDescending(x => ws.RankOrder == AdvancedRankOrder.HighToLow ? x.Score : -x.Score)
+                    .ToList();
+                var prevRank = 0;
+                double prevScore = 0;
+                for (var i = 0; i < scored.Count; i++)
+                {
+                    var rank = i > 0 && Math.Abs(scored[i].Score - prevScore) < 1e-9 ? prevRank : i + 1;
+                    ranks[scored[i].Id] = (rank, scored[i].Score);
+                    prevRank = rank;
+                    prevScore = scored[i].Score;
+                }
+            }
+        }
+
         var rows = new List<AdvancedResultRow>(students.Count);
         foreach (var s in students.Where(s => s.Active && s.DeletedAt is null))
         {
@@ -751,7 +855,6 @@ public static class AdvancedBonusEngine
                 lookup[m.Id] = valuesByMetricId.TryGetValue(m.Id, out var map) && map.TryGetValue(s.Id, out var v) ? v : null;
 
             var hasInput = refIds.Count > 0 && refIds.Any(id => lookup.TryGetValue(id, out var v) && v.HasValue);
-            var ev = compiled.Program.Evaluate(lookup, ws.MissingAsZero);
             var row = new AdvancedResultRow
             {
                 StudentId = s.Id,
@@ -760,6 +863,22 @@ public static class AdvancedBonusEngine
                 SeatText = s.SeatText,
             };
 
+            if (configError is not null)
+            {
+                row.StatusText = configError;
+                row.CanCalculate = false;
+                rows.Add(row);
+                continue;
+            }
+
+            if (rankMode && ranks is not null)
+            {
+                BuildRankRow(row, s.Id, ws, ranks, rankLabel, valuesByMetricId, program, lookup);
+                rows.Add(row);
+                continue;
+            }
+
+            var ev = program!.Evaluate(lookup, ws.MissingAsZero);
             if (ev.Error is not null)
             {
                 row.StatusText = ev.Error;
@@ -794,7 +913,142 @@ public static class AdvancedBonusEngine
             rows.Add(row);
         }
 
-        return new AdvancedCalculationSummary { Rows = rows, ReferencedMetricIds = refIds };
+        return new AdvancedCalculationSummary { Rows = rows, ReferencedMetricIds = refIds, ConfigError = configError };
+    }
+
+    private static void BuildRankRow(
+        AdvancedResultRow row, string studentId, AdvancedBonusWorkspace ws,
+        Dictionary<string, (int Rank, double Score)> ranks, string rankLabel,
+        IReadOnlyDictionary<string, Dictionary<string, double?>> valuesByMetricId,
+        AdvancedFormulaProgram? program, Dictionary<string, double?> lookup)
+    {
+        _ = valuesByMetricId;
+        if (!ranks.TryGetValue(studentId, out var info))
+        {
+            if (ws.UnrankedDelta != 0)
+            {
+                var d = RoundValue(ws.UnrankedDelta, ws.RoundMode);
+                row.CanCalculate = true;
+                row.HasAnyInput = false;
+                row.ComputedDelta = (int)Math.Clamp(d, -100000, 100000);
+                row.Include = false;
+                row.StatusText = $"{rankLabel}里无成绩/未匹配（未参与排名），按设置给固定 {SignText(row.ComputedDelta)} 分（默认不勾，确认后再手动勾）";
+            }
+            else
+            {
+                row.CanCalculate = false;
+                row.HasAnyInput = false;
+                row.Include = false;
+                row.StatusText = $"{rankLabel}里无成绩/未匹配，未参与排名（可在上方「未排名学生固定加减分」里设置分值）";
+            }
+            return;
+        }
+
+        var r = info.Rank;
+        var score = info.Score;
+        row.Rank = r;
+        row.RawValue = score;
+
+        var band = ws.RankBands.FirstOrDefault(b => r >= b.FromRank && (b.ToRank <= 0 || r <= b.ToRank));
+        if (band is null)
+        {
+            row.CanCalculate = false;
+            row.HasAnyInput = true;
+            row.Include = false;
+            row.StatusText = $"{rankLabel}第 {r} 名（{FormatPlainShort(score)} 分）不在任何分段区间内，请调整名次范围";
+            return;
+        }
+
+        var rangeText = band.ToRank <= 0 ? $"第{band.FromRank}名起" : $"第{band.FromRank}~{band.ToRank}名";
+        if (band.Action == AdvancedRankBandAction.Skip)
+        {
+            row.CanCalculate = true;
+            row.HasAnyInput = true;
+            row.ComputedDelta = 0;
+            row.Include = false;
+            row.StatusText = $"{rankLabel}第 {r} 名（{score:0.##} 分）→ {rangeText}段：本段不加不减";
+            return;
+        }
+
+        double v;
+        string how;
+        string? exactNote = null;
+        switch (band.Action)
+        {
+            case AdvancedRankBandAction.FixedDelta:
+                v = band.Value;
+                how = $"固定{(band.Value >= 0 ? "加" : "扣")} {FormatPlainShort(Math.Abs(band.Value))} 分";
+                exactNote = "";
+                break;
+            case AdvancedRankBandAction.ScoreTimesFactor:
+                v = score * band.Value + band.Offset;
+                how = $"{FormatPlainShort(score)} × {FormatPlainShort(band.Value)}" + (Math.Abs(band.Offset) > 1e-9 ? $" {(band.Offset >= 0 ? "+" : "−")} {FormatPlainShort(Math.Abs(band.Offset))}" : "");
+                break;
+            case AdvancedRankBandAction.FormulaTimesFactor:
+            {
+                if (program is null) { row.CanCalculate = false; row.StatusText = "主公式未就绪"; return; }
+                var ev = program.Evaluate(lookup, ws.MissingAsZero);
+                if (ev.Error is not null || ev.IsMissing)
+                {
+                    row.CanCalculate = false;
+                    row.HasAnyInput = true;
+                    row.Include = false;
+                    row.StatusText = $"{rankLabel}第 {r} 名 → {rangeText}段需乘公式结果，但该生公式算不出（{ev.Error ?? "有变量缺失"}）";
+                    return;
+                }
+                v = ev.Value * band.Value + band.Offset;
+                how = $"公式值 {FormatPlainShort(ev.Value)} × {FormatPlainShort(band.Value)}" + (Math.Abs(band.Offset) > 1e-9 ? $" + 偏移 {FormatPlainShort(band.Offset)}" : "");
+                break;
+            }
+            default:
+                row.CanCalculate = false;
+                row.StatusText = "未知分段算法";
+                return;
+        }
+
+        var rounded = (int)Math.Clamp(RoundValue(v, ws.RoundMode), -100000, 100000);
+        row.ComputedDelta = rounded;
+        row.CanCalculate = true;
+        row.HasAnyInput = true;
+        row.Include = rounded != 0;
+        var resultSuffix = exactNote is not null
+            ? ""
+            : (Math.Abs(v - rounded) > 1e-9 ? $" = {FormatPlainShort(v)} → {rounded} 分" : $" = {(rounded >= 0 ? "+" : "")}{rounded} 分");
+        row.StatusText = $"{rankLabel}第 {r} 名（{FormatPlainShort(score)} 分）→ {rangeText}段：{how}" + resultSuffix +
+                         (rounded == 0 ? "（0 分默认不入账）" : "");
+    }
+
+    private static double RoundValue(double v, AdvancedRoundMode mode) => mode switch
+    {
+        AdvancedRoundMode.Floor => Math.Floor(v),
+        AdvancedRoundMode.Ceiling => Math.Ceiling(v),
+        _ => Math.Round(v, MidpointRounding.AwayFromZero),
+    };
+
+    private static string SignText(double v) => v >= 0 ? "+" + FormatPlainShort(v) : "−" + FormatPlainShort(Math.Abs(v));
+
+    private static string FormatPlainShort(double v) => AdvancedResultRow.FormatNumber(v);
+
+    /// <summary>排名分段规则的一段中文摘要，供界面说明和导出 Excel 使用。</summary>
+    public static string DescribeRankBands(AdvancedBonusWorkspace ws)
+    {
+        var rm = ws.Metrics.FirstOrDefault(m => m.Id == ws.RankMetricId);
+        var label = rm is not null ? (string.IsNullOrWhiteSpace(rm.Label) ? rm.Code : rm.Label) : "（未选参照列）";
+        var dir = ws.RankOrder == AdvancedRankOrder.HighToLow ? "分数高者第 1 名" : "分数低者第 1 名";
+        var parts = ws.RankBands.Select(b =>
+        {
+            var range = b.ToRank <= 0 ? $"第{b.FromRank}名到最后" : $"第{b.FromRank}~{b.ToRank}名";
+            var act = b.Action switch
+            {
+                AdvancedRankBandAction.FixedDelta => $"每人加/扣 {FormatPlainShort(b.Value)} 分",
+                AdvancedRankBandAction.ScoreTimesFactor => $"{label}分数 × {FormatPlainShort(b.Value)}" + (Math.Abs(b.Offset) > 1e-9 ? $" {(b.Offset >= 0 ? "+" : "−")} {FormatPlainShort(Math.Abs(b.Offset))}" : ""),
+                AdvancedRankBandAction.FormulaTimesFactor => $"公式结果 × {FormatPlainShort(b.Value)}" + (Math.Abs(b.Offset) > 1e-9 ? $" {(b.Offset >= 0 ? "+" : "−")} {FormatPlainShort(b.Offset)}" : ""),
+                _ => "不加分（0 分）",
+            };
+            return $"{range}：{act}";
+        });
+        return $"按「{label}」排名（{dir}，同分并列同名次）：" + (ws.RankBands.Count > 0 ? string.Join("；", parts) : "（尚未添加分段）") +
+               $"。未参加排名的学生：{(ws.UnrankedDelta == 0 ? "不处理" : $"固定 {SignText(ws.UnrankedDelta)} 分（默认不勾）")}。按当前取整规则取整。";
     }
 
     public static bool TryConvertToDelta(double raw, AdvancedBonusWorkspace ws, out int delta, out string? error)
@@ -825,12 +1079,7 @@ public static class AdvancedBonusEngine
         }
 
         if (double.IsNaN(v) || double.IsInfinity(v)) { error = "折算结果超出范围"; return false; }
-        v = ws.RoundMode switch
-        {
-            AdvancedRoundMode.Floor => Math.Floor(v),
-            AdvancedRoundMode.Ceiling => Math.Ceiling(v),
-            _ => Math.Round(v, MidpointRounding.AwayFromZero),
-        };
+        v = RoundValue(v, ws.RoundMode);
         delta = (int)Math.Clamp(v, -100000, 100000);
         return true;
     }

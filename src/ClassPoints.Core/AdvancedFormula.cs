@@ -30,6 +30,7 @@ public sealed class AdvancedFormulaProgram
 {
     private readonly AdvancedFormula.FNode _root;
     internal AdvancedFormulaProgram(AdvancedFormula.FNode root) => _root = root;
+    internal AdvancedFormula.FNode RootForDescribe() => _root;
 
     public FormulaEval Evaluate(IReadOnlyDictionary<string, double?> valuesByMetricId, bool missingAsZero)
     {
@@ -63,6 +64,23 @@ public static class AdvancedFormula
             _ => null,
         };
     }
+
+    public static string FunctionChineseName(string canonical) => canonical switch
+    {
+        "AVG" => "平均值",
+        "SUM" => "求和",
+        "MIN" => "最小值",
+        "MAX" => "最大值",
+        "IF" => "如果",
+        "ROUND" => "四舍五入",
+        "FLOOR" => "向下取整",
+        "CEILING" => "向上取整",
+        "ABS" => "绝对值",
+        "SQRT" => "开方",
+        "POW" => "乘方",
+        "COUNT" => "个数",
+        _ => canonical,
+    };
 
     internal static bool CheckArity(string canonical, int count, out string? error)
     {
@@ -125,6 +143,288 @@ public static class AdvancedFormula
             return new AdvancedFormulaCompileResult(null, ex.Message, referenced.Distinct().ToList());
         }
     }
+
+    // ================= 图形积木分词 / 大白话解读 / 数值代入（纯函数，供界面显示） =================
+
+    /// <summary>
+    /// 容错分词：搭建积木过程中公式经常处于「括号没合上 / 末尾多一个 +」的半成品状态，
+    /// 这里绝不抛异常；不认识的字符也会作为 Unknown 积木返回，方便老师在界面上看到并删掉。
+    /// 每个 token 的 Raw 都可以直接拼回公式字符串（按空格连接后语法等价）。
+    /// </summary>
+    public static List<AdvancedFormulaToken> TokenizeForDisplay(string? formula, IReadOnlyList<AdvancedMetric> metrics)
+    {
+        var list = new List<AdvancedFormulaToken>();
+        if (string.IsNullOrEmpty(formula)) return list;
+
+        var symbolToMetric = new Dictionary<string, AdvancedMetric>(StringComparer.Ordinal);
+        foreach (var m in metrics)
+        {
+            foreach (var candidate in new[] { m.Code, m.Label })
+            {
+                var key = NormalizeSymbol(candidate);
+                if (key.Length == 0 || CanonicalFunction(key) is not null) continue;
+                if (!symbolToMetric.ContainsKey(key)) symbolToMetric[key] = m;
+            }
+        }
+
+        var i = 0;
+        while (i < formula.Length)
+        {
+            var c = formula[i];
+            if (char.IsWhiteSpace(c)) { i++; continue; }
+            var start = i;
+
+            if (c == '[')
+            {
+                var close = formula.IndexOf(']', i + 1);
+                if (close < 0)
+                {
+                    var innerUnclosed = formula[(i + 1)..].Trim();
+                    list.Add(MakeVariableToken(innerUnclosed, formula.Length - start, start, symbolToMetric, bracketed: true, rawSource: formula[start..]));
+                    break;
+                }
+                var inner = formula[(i + 1)..close].Trim();
+                list.Add(MakeVariableToken(inner, close - start + 1, start, symbolToMetric, bracketed: true, rawSource: formula[start..(close + 1)]));
+                i = close + 1;
+                continue;
+            }
+
+            if (char.IsDigit(c) || (c == '.' && i + 1 < formula.Length && char.IsDigit(formula[i + 1])))
+            {
+                i++;
+                while (i < formula.Length && char.IsDigit(formula[i])) i++;
+                if (i < formula.Length && formula[i] == '.')
+                {
+                    i++;
+                    while (i < formula.Length && char.IsDigit(formula[i])) i++;
+                }
+                var rawNum = formula[start..i];
+                if (i < formula.Length && formula[i] == '%')
+                {
+                    i++;
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Number, rawNum + "%", rawNum + "%", start, i - start));
+                }
+                else
+                {
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Number, rawNum, rawNum, start, i - start));
+                }
+                continue;
+            }
+
+            if (char.IsLetter(c) || c == '_')
+            {
+                i++;
+                while (i < formula.Length && (char.IsLetterOrDigit(formula[i]) || formula[i] == '_')) i++;
+                var word = formula[start..i];
+                var upper = word.ToUpperInvariant();
+                if (upper == "AND")
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "&&", "且", start, i - start));
+                else if (upper == "OR")
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "||", "或", start, i - start));
+                else if (upper == "NOT")
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "!", "非", start, i - start));
+                else if (CanonicalFunction(word) is { } fn)
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Function, fn, FunctionChineseName(fn), start, i - start));
+                else if (symbolToMetric.TryGetValue(NormalizeSymbol(word), out var mByWord))
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Variable, mByWord.Code, mByWord.Label, start, i - start, mByWord.Id));
+                else
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Unknown, word, word, start, i - start));
+                continue;
+            }
+
+            i++;
+            switch (c)
+            {
+                case '+': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "+", "＋", start, 1)); break;
+                case '-': case '−': case '－': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "-", "－", start, 1)); break;
+                case '*': case '×': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "*", "×", start, 1)); break;
+                case '/': case '÷': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "/", "÷", start, 1)); break;
+                case '^': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "^", "乘方", start, 1)); break;
+                case '(': case '（': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.LParen, "(", "(", start, 1)); break;
+                case ')': case '）': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.RParen, ")", ")", start, 1)); break;
+                case ',': case '，': case '、': list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Comma, ",", "，", start, 1)); break;
+                case '>':
+                    if (i < formula.Length && formula[i] == '=') { i++; list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, ">=", "≥", start, 2)); }
+                    else list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, ">", ">", start, 1));
+                    break;
+                case '<':
+                    if (i < formula.Length && formula[i] == '=') { i++; list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "<=", "≤", start, 2)); }
+                    else if (i < formula.Length && formula[i] == '>') { i++; list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "!=", "≠", start, 2)); }
+                    else list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "<", "<", start, 1));
+                    break;
+                case '=':
+                    if (i < formula.Length && formula[i] == '=') i++;
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "=", "＝", start, i - start));
+                    break;
+                case '!':
+                    if (i < formula.Length && formula[i] == '=') { i++; list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "!=", "≠", start, 2)); }
+                    else list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "!", "非", start, 1));
+                    break;
+                case '&':
+                    if (i < formula.Length && formula[i] == '&') i++;
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "&&", "且", start, i - start));
+                    break;
+                case '|':
+                    if (i < formula.Length && formula[i] == '|') i++;
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Operator, "||", "或", start, i - start));
+                    break;
+                default:
+                    list.Add(new AdvancedFormulaToken(AdvancedFormulaTokenKind.Unknown, c.ToString(), c.ToString(), start, 1));
+                    break;
+            }
+        }
+        return list;
+    }
+
+    private static AdvancedFormulaToken MakeVariableToken(
+        string inner, int length, int start, Dictionary<string, AdvancedMetric> symbolToMetric, bool bracketed, string rawSource)
+    {
+        var key = NormalizeSymbol(inner);
+        if (key.Length > 0 && CanonicalFunction(key) is null && symbolToMetric.TryGetValue(key, out var m))
+            return new AdvancedFormulaToken(AdvancedFormulaTokenKind.Variable, m.Code, m.Label, start, length, m.Id);
+        // 未知变量：保留原始写法（方括号或原文）以便拼回时继续报出原名字
+        return new AdvancedFormulaToken(AdvancedFormulaTokenKind.Unknown, bracketed ? rawSource : inner, inner.Length > 0 ? inner : "空", start, length);
+    }
+
+    /// <summary>把一串积木 token 拼回公式文本（用单个空格分隔即可，词法分析忽略空白）。</summary>
+    public static string JoinTokens(IEnumerable<AdvancedFormulaToken> tokens) =>
+        string.Join(" ", tokens.Select(t => t.Raw));
+
+    /// <summary>把 token 列表按可读间距排成一行中文符号式（供积木视图以外的兜底说明与代入演算使用）。</summary>
+    public static string FormatTokenLine(IEnumerable<AdvancedFormulaToken> tokens)
+    {
+        var items = tokens.ToList();
+        var sb = new StringBuilder();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var t = items[i];
+            var text = t.Kind == AdvancedFormulaTokenKind.Function ? t.Display : t.Display;
+            var prev = i > 0 ? items[i - 1] : null;
+            var noSpaceBefore = t.Kind is AdvancedFormulaTokenKind.RParen or AdvancedFormulaTokenKind.Comma;
+            var noSpaceAfterPrev = prev is null || prev.Kind is AdvancedFormulaTokenKind.LParen or AdvancedFormulaTokenKind.Function;
+            var tightAfterComma = prev is { Kind: AdvancedFormulaTokenKind.Comma };
+            if (sb.Length > 0 && !noSpaceBefore && !noSpaceAfterPrev && !tightAfterComma) sb.Append(' ');
+            if (t.Kind == AdvancedFormulaTokenKind.Comma)
+            {
+                sb.Append('，');
+                continue;
+            }
+            sb.Append(text);
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>大白话解读：优先按语法树生成带层级的中文句式；半成品公式退化为中文符号串联。</summary>
+    public static string DescribeChinese(string? formula, IReadOnlyList<AdvancedMetric> metrics)
+    {
+        if (string.IsNullOrWhiteSpace(formula))
+            return "公式还是空的：点上面的科目卡片和「＋ － × ÷」就能拼出来。";
+
+        var tokens = TokenizeForDisplay(formula, metrics);
+        var compiled = Compile(formula, metrics);
+        if (!compiled.Success || compiled.Program is null)
+        {
+            var fallback = FormatTokenLine(tokens);
+            return "算式表示为：" + fallback;
+        }
+
+        var labelById = metrics.ToDictionary(m => m.Id, m => m.Label);
+        return "计算结果 = " + DescribeNode(compiled.Program.RootForDescribe(), labelById, 0);
+    }
+
+    private static string DescribeNode(AdvancedFormula.FNode node, Dictionary<string, string> labelById, int parentPrec)
+    {
+        switch (node)
+        {
+            case AdvancedFormula.FConst c:
+                return FormatPlain(c.Value);
+            case AdvancedFormula.FVar v:
+                return "【" + (labelById.TryGetValue(v.MetricId, out var lbl) && lbl.Length > 0 ? lbl : v.Display) + "】";
+            case AdvancedFormula.FUnary u:
+            {
+                var inner = DescribeNode(u.Inner, labelById, 7);
+                return u.Op == "-" ? "-" + inner : "非（" + inner + "）";
+            }
+            case AdvancedFormula.FBinary b:
+            {
+                var prec = b.Op switch
+                {
+                    "OR" => 1, "AND" => 2,
+                    ">" or ">=" or "<" or "<=" or "=" or "!=" => 3,
+                    "+" or "-" => 4,
+                    "*" or "/" => 5,
+                    "^" => 6,
+                    _ => 4,
+                };
+                var sym = b.Op switch
+                {
+                    "+" => "＋", "-" => "－", "*" => "×", "/" => "÷", "^" => "的乘方",
+                    "AND" => "且", "OR" => "或", ">=" => "≥", "<=" => "≤", "=" => "＝", "!=" => "≠",
+                    _ => b.Op,
+                };
+                if (b.Op == "AND" || b.Op == "OR")
+                {
+                    var logic = $"{DescribeNode(b.Left, labelById, prec)} {sym} {DescribeNode(b.Right, labelById, prec)}";
+                    return prec < parentPrec ? "（" + logic + "）" : logic;
+                }
+                var s = $"{DescribeNode(b.Left, labelById, prec)} {sym} {DescribeNode(b.Right, labelById, prec)}";
+                return prec < parentPrec ? "（" + s + "）" : s;
+            }
+            case AdvancedFormula.FCall call:
+            {
+                string ArgsText() => string.Join("、", call.Args.Select(a => DescribeNode(a, labelById, 0)));
+                switch (call.Name)
+                {
+                    case "AVG": return $"（{ArgsText()}）的平均值";
+                    case "SUM": return $"（{ArgsText()}）的总和";
+                    case "MIN": return $"（{ArgsText()}）里的最小值";
+                    case "MAX": return $"（{ArgsText()}）里的最大值";
+                    case "COUNT": return $"（{ArgsText()}）里有效数据的个数";
+                    case "ROUND":
+                        return call.Args.Count >= 2
+                            ? $"把（{DescribeNode(call.Args[0], labelById, 0)}）四舍五入保留 {DescribeNode(call.Args[1], labelById, 0)} 位小数"
+                            : $"把（{DescribeNode(call.Args[0], labelById, 0)}）四舍五入取整";
+                    case "FLOOR": return $"（{DescribeNode(call.Args[0], labelById, 0)}）向下取整";
+                    case "CEILING": return $"（{DescribeNode(call.Args[0], labelById, 0)}）向上取整";
+                    case "ABS": return $"（{DescribeNode(call.Args[0], labelById, 0)}）的绝对值";
+                    case "SQRT": return $"（{DescribeNode(call.Args[0], labelById, 0)}）的平方根";
+                    case "POW": return $"（{DescribeNode(call.Args[0], labelById, 0)}）的 {DescribeNode(call.Args[1], labelById, 0)} 次方";
+                    case "IF":
+                    {
+                        var cond = DescribeNode(call.Args[0], labelById, 0);
+                        var thenV = DescribeNode(call.Args[1], labelById, 0);
+                        var elseV = call.Args.Count >= 3 ? DescribeNode(call.Args[2], labelById, 0) : "0";
+                        var sentence = $"如果 {cond}，就取 {thenV}；否则取 {elseV}";
+                        return parentPrec > 0 ? "（" + sentence + "）" : sentence;
+                    }
+                }
+                break;
+            }
+        }
+        return node.ToString() ?? "";
+    }
+
+    /// <summary>把公式里的变量替换成某位学生的真实分数，生成可对照的代入算式（例如「（88 ＋ 92）÷ 2」）。</summary>
+    public static string SubstituteValues(string? formula, IReadOnlyList<AdvancedMetric> metrics, IReadOnlyDictionary<string, double?> valuesByMetricId)
+    {
+        var tokens = TokenizeForDisplay(formula, metrics);
+        var substituted = new List<AdvancedFormulaToken>();
+        foreach (var t in tokens)
+        {
+            if (t.Kind == AdvancedFormulaTokenKind.Variable && t.MetricId is { } mid)
+            {
+                var val = valuesByMetricId.TryGetValue(mid, out var v) ? v : null;
+                var text = val is double d && !double.IsNaN(d) ? FormatPlain(d) : "缺失";
+                substituted.Add(t with { Kind = AdvancedFormulaTokenKind.Number, Display = text, Raw = text == "缺失" ? "0" : text });
+            }
+            else substituted.Add(t);
+        }
+        return FormatTokenLine(substituted);
+    }
+
+    private static string FormatPlain(double d) => AdvancedResultRow.FormatNumber(d);
+
+    internal static string FunctionLabelForNode(string name) => FunctionChineseName(name);
 
     private sealed class FormulaSyntaxException(string message) : Exception(message);
 
@@ -534,3 +834,24 @@ public static class AdvancedFormula
         }
     }
 }
+
+public enum AdvancedFormulaTokenKind
+{
+    Variable,
+    Number,
+    Operator,
+    Function,
+    LParen,
+    RParen,
+    Comma,
+    Unknown,
+}
+
+/// <summary>图形积木里的一块积木：Raw 用于拼回公式，Display 是老师看到的中文文字。</summary>
+public sealed record AdvancedFormulaToken(
+    AdvancedFormulaTokenKind Kind,
+    string Raw,
+    string Display,
+    int Start,
+    int Length,
+    string? MetricId = null);
