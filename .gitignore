@@ -7,6 +7,7 @@ obj/
 
 # 发布产物（用 scripts/publish.ps1 现场生成，不进仓库）
 dist/
+artifacts/
 
 # 验收自截图（CP_SNAP 生成，跑一次就有一份，不适合进版本库）
 shots/

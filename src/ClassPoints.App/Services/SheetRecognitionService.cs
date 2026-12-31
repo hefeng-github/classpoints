@@ -296,7 +296,7 @@ public static class SheetRecognitionService
         return list;
     }
 
-    private static async Task<(List<byte[]> Pages, bool Truncated)> RenderPdfPagesAsync(string pdfPath)
+    internal static async Task<(List<byte[]> Pages, bool Truncated)> RenderPdfPagesAsync(string pdfPath)
     {
         var tmpDir = Path.Combine(Database.TempDir, "pdf-pages");
         Directory.CreateDirectory(tmpDir);
@@ -304,8 +304,9 @@ public static class SheetRecognitionService
         Directory.CreateDirectory(runDir);
 
         App.Services.Log($"PDF 开始渲染：{Path.GetFileName(pdfPath)}");
-        var storageFile = await StorageFile.GetFileFromPathAsync(Path.GetFullPath(pdfPath));
-        var doc = await Windows.Data.Pdf.PdfDocument.LoadFromFileAsync(storageFile);
+        using var pdfFs = new FileStream(Path.GetFullPath(pdfPath), FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var pdfRas = pdfFs.AsRandomAccessStream();
+        var doc = await Windows.Data.Pdf.PdfDocument.LoadFromStreamAsync(pdfRas);
         App.Services.Log($"PDF 加载完成，共 {doc.PageCount} 页");
 
         var result = new List<byte[]>();
@@ -341,14 +342,14 @@ public static class SheetRecognitionService
         return (result, doc.PageCount > 20);
     }
 
-    private static bool IsImageExt(string path) =>
+    internal static bool IsImageExt(string path) =>
         path.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".jpeg", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase) ||
         path.EndsWith(".webp", StringComparison.OrdinalIgnoreCase);
 
-    private static async Task<byte[]> NormalizeImageAsync(IRandomAccessStream stream, bool preferJpeg)
+    internal static async Task<byte[]> NormalizeImageAsync(IRandomAccessStream stream, bool preferJpeg)
     {
         stream.Seek(0);
         var decoder = await BitmapDecoder.CreateAsync(stream);

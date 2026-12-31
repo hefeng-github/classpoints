@@ -14,6 +14,24 @@
                            Style="{StaticResource DeskSecondaryText}" />
             </StackPanel>
 
+            <!-- ===== 高级加分入口（多表 / OCR / 现有数据 + 公式运算，草稿只存本机） ===== -->
+            <Border Style="{StaticResource DeskCardBorder}" Background="{ThemeResource AccentBgBrush}">
+                <Grid ColumnSpacing="14">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Spacing="4" VerticalAlignment="Center">
+                        <TextBlock Text="高级加分：多表格 / OCR 数据混合运算" Style="{StaticResource DeskH2Text}" />
+                        <TextBlock Text="一次导入多份 Excel/CSV 或拍照识别多张表，再叠加本周期积分、考试成绩、计数次数，用平均、乘除、条件等公式折算加减分。导入数据与草稿只存本机，不同步。"
+                                   Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <Button Grid.Column="1" Content="进入高级加分 →" VerticalAlignment="Center"
+                            Style="{StaticResource DeskPrimaryButton}" Click="OnOpenAdvancedBonusClick"
+                            AutomationProperties.AutomationId="MiscAdvancedBonusEntry" />
+                </Grid>
+            </Border>
+
             <!-- ===== 一、手写成绩单识别导入（先核对再入库） ===== -->
             <Border Style="{StaticResource DeskCardBorder}">
                 <StackPanel Spacing="12">

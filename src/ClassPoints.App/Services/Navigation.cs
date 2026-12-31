@@ -28,7 +28,10 @@ public static class AppNav
 
     /// <summary>杂项页：手写成绩单转加分表格、导入表格加平时分。序号追加在末尾，旧序号一个不动。</summary>
     public const int Misc = 10;
-    public const int Count = 11;
+
+    /// <summary>高级加分工作台：从杂项页进入，不占侧栏项，不进 Items/ForDisplay（参考默认收进杂项的计数页）。</summary>
+    public const int AdvancedBonus = 11;
+    public const int Count = 12;
 
     /// <summary>导航条上的文案与默认顺序。两端共用一份，避免"大屏叫明细、电脑叫记录"。</summary>
     public static readonly (int Index, string Title, string Glyph)[] Items =
@@ -72,7 +75,7 @@ public static class AppNav
 
     /// <summary>会改数据的页面：没认人时进去会先弹认人。看板、查分、明细永远可看。</summary>
     public static bool NeedsIdentity(int index) =>
-        index is Score or Counters or Students or Seats or Exams or Periods or Settings or Misc;
+        index is Score or Counters or Students or Seats or Exams or Periods or Settings or Misc or AdvancedBonus;
 
     /// <summary>
     /// 管理类页面：改名单、改分值、定口径、开周期、改设置。
@@ -81,5 +84,5 @@ public static class AppNav
     /// 座位会写 seat_no、改教室布局，杂项会批量加平时分，所以和名单同一档。
     /// </summary>
     public static bool NeedsAdmin(int index) =>
-        index is Students or Seats or Exams or Periods or Settings or Misc;
+        index is Students or Seats or Exams or Periods or Settings or Misc or AdvancedBonus;
 }

@@ -213,6 +213,14 @@ public static class Sql
         );
         CREATE INDEX IF NOT EXISTS idx_seat_snapshots_at ON seat_snapshots(created_at DESC);
 
+        -- 高级加分工作台草稿：导入的表格/OCR 数据、公式与折算设置。只存本机，绝不写 outbox、不参与云同步。
+        -- 建表语句带 IF NOT EXISTS，放在 CreateTables 里即可随启动自动补齐，不升 user_version、不影响旧版客户端。
+        CREATE TABLE IF NOT EXISTS advanced_bonus_workspaces (
+          class_key  TEXT PRIMARY KEY,
+          json       TEXT NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+
         CREATE TABLE IF NOT EXISTS audit_log (
           id       INTEGER PRIMARY KEY AUTOINCREMENT,
           at       INTEGER NOT NULL,

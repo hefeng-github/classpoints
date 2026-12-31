@@ -18,6 +18,7 @@ public static class BoardPages
         AppNav.Exams => typeof(Desk.DeskExamsPage),
         AppNav.Periods => typeof(Desk.DeskPeriodsPage),
         AppNav.Misc => typeof(Desk.DeskMiscPage),
+        AppNav.AdvancedBonus => typeof(Desk.DeskAdvancedBonusPage),
         _ => typeof(Desk.DeskSettingsPage),
     };
 }
@@ -36,6 +37,7 @@ public static class DeskPages
         AppNav.Exams => typeof(Desk.DeskExamsPage),
         AppNav.Periods => typeof(Desk.DeskPeriodsPage),
         AppNav.Misc => typeof(Desk.DeskMiscPage),
+        AppNav.AdvancedBonus => typeof(Desk.DeskAdvancedBonusPage),
         _ => typeof(Desk.DeskSettingsPage),
     };
 }

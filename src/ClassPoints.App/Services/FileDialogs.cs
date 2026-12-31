@@ -40,6 +40,7 @@ public static class FileDialogs
     private const int OFN_PATHMUSTEXIST = 0x00000800;
     private const int OFN_FILEMUSTEXIST = 0x00001000;
     private const int OFN_EXPLORER = 0x00080000;
+    private const int OFN_ALLOWMULTISELECT = 0x00000200;
 
     private const int BufferChars = 2048;
 
@@ -80,6 +81,63 @@ public static class FileDialogs
     /// <summary>选一个已有的文件。取消返回 null。</summary>
     public static string? Open(string title, params FileFilter[] filters) =>
         Show(title, filters, defExt: null, suggestedName: "", save: false);
+
+    /// <summary>一次选多个已有的文件（Ctrl/Shift 多选）。取消返回空列表，不弹错误。</summary>
+    public static IReadOnlyList<string> OpenMultiple(string title, params FileFilter[] filters) =>
+        ShowMultiple(title, filters);
+
+    private static IReadOnlyList<string> ShowMultiple(string title, FileFilter[] filters)
+    {
+        const int multiBufChars = 65536;
+        var filterPtr = Marshal.StringToHGlobalUni(BuildFilter(filters));
+        var titlePtr = Marshal.StringToHGlobalUni(title);
+        var filePtr = Marshal.AllocHGlobal(multiBufChars * 2);
+
+        try
+        {
+            for (var i = 0; i < multiBufChars; i++) Marshal.WriteInt16(filePtr, i * 2, 0);
+            var dialog = new OpenFileName
+            {
+                StructSize = Marshal.SizeOf<OpenFileName>(),
+                Owner = App.Window is null ? IntPtr.Zero : WinRT.Interop.WindowNative.GetWindowHandle(App.Window),
+                Filter = filterPtr,
+                FilterIndex = 1,
+                File = filePtr,
+                MaxFile = multiBufChars,
+                Title = titlePtr,
+                Flags = OFN_EXPLORER | OFN_NOCHANGEDIR | OFN_HIDEREADONLY | OFN_PATHMUSTEXIST | OFN_ALLOWMULTISELECT,
+            };
+
+            if (!GetOpenFileNameW(ref dialog)) return Array.Empty<string>();
+
+            // 多选时缓冲区是「目录\0文件1\0文件2\0\0」；只选一个文件时是完整路径 + \0\0
+            var parts = new List<string>();
+            var offset = 0;
+            while (offset < multiBufChars)
+            {
+                var s = Marshal.PtrToStringUni(IntPtr.Add(filePtr, offset * 2));
+                if (string.IsNullOrEmpty(s)) break;
+                parts.Add(s);
+                offset += s.Length + 1;
+            }
+            if (parts.Count == 0) return Array.Empty<string>();
+            if (parts.Count == 1) return [parts[0]];
+
+            var dir = parts[0];
+            return parts.Skip(1).Select(f => Path.Combine(dir, f))
+                .Where(File.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        }
+        catch (Exception)
+        {
+            return Array.Empty<string>();
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(filePtr);
+            Marshal.FreeHGlobal(titlePtr);
+            Marshal.FreeHGlobal(filterPtr);
+        }
+    }
 
     /// <summary>选一个保存位置。取消返回 null。</summary>
     public static string? Save(string title, string suggestedName, FileFilter filter, string defaultExtension) =>

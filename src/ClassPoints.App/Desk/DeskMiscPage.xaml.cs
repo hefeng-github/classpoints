@@ -894,5 +894,7 @@ public sealed partial class DeskMiscPage : Page
 
     private void OnOpenCountersClick(object sender, RoutedEventArgs e) => Shell?.Navigate(AppNav.Counters);
 
+    private void OnOpenAdvancedBonusClick(object sender, RoutedEventArgs e) => Shell?.Navigate(AppNav.AdvancedBonus);
+
     private void OnOpenSeatsClick(object sender, RoutedEventArgs e) => Shell?.Navigate(AppNav.Seats);
 }

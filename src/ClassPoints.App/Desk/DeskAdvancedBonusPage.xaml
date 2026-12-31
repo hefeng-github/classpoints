@@ -1,0 +1,261 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="ClassPoints.App.Desk.DeskAdvancedBonusPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:ClassPoints.App.Controls">
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="24,20,24,28">
+        <StackPanel Spacing="16">
+
+            <!-- 顶部 -->
+            <Grid ColumnSpacing="14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Button Grid.Column="0" Content="← 返回杂项" VerticalAlignment="Center"
+                        Style="{StaticResource DeskButton}" Click="OnBackClick"
+                        AutomationProperties.AutomationId="AdvBackButton" />
+                <StackPanel Grid.Column="1" Spacing="4" VerticalAlignment="Center">
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <TextBlock Text="高级加分" Style="{StaticResource DeskH1Text}" />
+                        <Border Background="{ThemeResource CardBgBrush}" CornerRadius="10" Padding="10,3"
+                                VerticalAlignment="Center">
+                            <TextBlock Text="本机草稿 · 不同步" Style="{StaticResource DeskSecondaryText}" />
+                        </Border>
+                    </StackPanel>
+                    <TextBlock Text="把多份表格、OCR 识别结果和班里现有数据放在一起算，支持加、减、乘、除、平均值、条件判断等公式。"
+                               Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button Grid.Column="2" Content="清空本机草稿" VerticalAlignment="Center"
+                        Style="{StaticResource DeskButton}" Click="OnClearDraftClick"
+                        AutomationProperties.AutomationId="AdvClearDraftButton" />
+            </Grid>
+
+            <!-- 1. 数据来源 -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="1. 数据来源（可放多份，按学生姓名/学号自动对齐）" Style="{StaticResource DeskH2Text}" />
+                        <TextBlock Text="导入的原始表格、OCR 文字与计算草稿只保存在这台电脑、不写同步队列；只有最后确认入账的加减分才会记进班级积分。"
+                                   Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <controls:WrapPanel Orientation="Horizontal">
+                        <Button Content="导入多个表格（Excel/CSV）…" Margin="0,0,10,8"
+                                Style="{StaticResource DeskPrimaryButton}" Click="OnPickSheetsClick"
+                                AutomationProperties.AutomationId="AdvPickSheetsButton" />
+                        <Button Content="导入 OCR（图片/PDF）…" Margin="0,0,10,8"
+                                Style="{StaticResource DeskPrimaryButton}" Click="OnOcrImportClick"
+                                AutomationProperties.AutomationId="AdvOcrImportButton" />
+                        <Button Content="粘贴 OCR 文字 / 表格…" Margin="0,0,10,8"
+                                Style="{StaticResource DeskButton}" Click="OnPasteTextClick"
+                                AutomationProperties.AutomationId="AdvPasteTextButton" />
+                        <Button Content="识别剪贴板图片" Margin="0,0,0,8"
+                                Style="{StaticResource DeskButton}" Click="OnClipboardImageClick"
+                                AutomationProperties.AutomationId="AdvClipboardImageButton" />
+                    </controls:WrapPanel>
+
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <StackPanel Spacing="8">
+                            <controls:WrapPanel Orientation="Horizontal">
+                                <TextBlock Text="识别引擎" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" Margin="0,0,10,6" />
+                                <ComboBox x:Name="OcrEngineBox" MinWidth="320" Margin="0,0,8,6"
+                                          VerticalAlignment="Center" SelectionChanged="OnOcrEngineChanged"
+                                          AutomationProperties.AutomationId="AdvOcrEngineBox">
+                                    <ComboBoxItem Content="云端 PaddleOCR-VL（最准，连笔草书也能认，送 200 页）" Tag="paddle-vl" />
+                                    <ComboBoxItem Content="云端手写文字识别（免费 1000 次/月，工整手写可用）" Tag="handwriting" />
+                                    <ComboBoxItem Content="本机离线识别（免费不联网，仅限工整楷体）" Tag="local" />
+                                </ComboBox>
+                                <Button Content="识别服务设置…" Style="{StaticResource DeskButton}" Height="32"
+                                        Margin="0,0,0,6" VerticalAlignment="Center" Click="OnOcrSettingsClick"
+                                        AutomationProperties.AutomationId="AdvOcrSettingsButton" />
+                            </controls:WrapPanel>
+                            <TextBlock x:Name="OcrEngineStatusText" Style="{StaticResource DeskSecondaryText}"
+                                       TextWrapping="Wrap" />
+                            <StackPanel x:Name="OcrProgressPanel" Orientation="Horizontal" Spacing="10"
+                                        Visibility="Collapsed">
+                                <ProgressRing IsActive="True" Width="22" Height="22" />
+                                <TextBlock x:Name="OcrStatusText" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" TextWrapping="Wrap" />
+                            </StackPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <controls:WrapPanel Orientation="Horizontal">
+                            <TextBlock Text="利用本班现有数据" Style="{StaticResource DeskBodyText}"
+                                       VerticalAlignment="Center" Margin="0,0,10,6" />
+                            <ComboBox x:Name="ExistingDataBox" MinWidth="280" Margin="0,0,8,6"
+                                      VerticalAlignment="Center" AutomationProperties.AutomationId="AdvExistingDataBox" />
+                            <Button Content="添加现有数据" Style="{StaticResource DeskButton}" Height="34"
+                                    Margin="0,0,10,6" Click="OnAddExistingClick"
+                                    AutomationProperties.AutomationId="AdvAddExistingButton" />
+                            <Button Content="新建手工录入表" Style="{StaticResource DeskButton}" Height="34"
+                                    Margin="0,0,0,6" Click="OnManualDatasetClick"
+                                    AutomationProperties.AutomationId="AdvManualDatasetButton" />
+                        </controls:WrapPanel>
+                    </Border>
+
+                    <StackPanel x:Name="DatasetsEmptyPanel">
+                        <TextBlock Text="还没添加数据源。先点上面「导入多个表格」一次多选几个 Excel，或「粘贴 OCR 文字」把识别文字贴进来；也可以先加「本周期积分」试试。"
+                                   Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    </StackPanel>
+                    <StackPanel x:Name="DatasetsPanel" Spacing="10" />
+
+                    <Border x:Name="VariablesPanelBorder" Background="{ThemeResource CardBgBrush}"
+                            CornerRadius="8" Padding="12,10" Visibility="Collapsed">
+                        <StackPanel Spacing="6">
+                            <TextBlock Text="可用变量（点一下插入到公式光标处；别名也可以直接写进公式）"
+                                       Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+                            <controls:WrapPanel x:Name="VariablesWrapPanel" Orientation="Horizontal" />
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+            </Border>
+
+            <!-- 2. 公式与折算 -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="2. 公式运算与折算成加减分" Style="{StaticResource DeskH2Text}" />
+                        <TextBlock Text="支持 + - * / ^、括号、比较（&gt; &lt; = 等）以及 IF、AVERAGE、SUM、MIN、MAX、ROUND 等函数；中文别名和 [别名] 都能写。"
+                                   Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="10">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBox x:Name="FormulaBox" Grid.Column="0" FontSize="18"
+                                 FontFamily="Consolas" MinHeight="46"
+                                 PlaceholderText="例如：AVERAGE(A,B) * 0.2  或  (A+B)/2  或  IF(A>=90, 5, 1)"
+                                 TextChanged="OnFormulaTextChanged"
+                                 AutomationProperties.AutomationId="AdvFormulaBox" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                            <Button Content="计算预览" Style="{StaticResource DeskPrimaryButton}"
+                                    Click="OnCalculateClick" AutomationProperties.AutomationId="AdvCalcButton" />
+                            <Button Content="保存本机草稿" Style="{StaticResource DeskButton}"
+                                    Click="OnSaveDraftClick" AutomationProperties.AutomationId="AdvSaveDraftButton" />
+                        </StackPanel>
+                    </Grid>
+
+                    <controls:WrapPanel x:Name="FormulaButtonsWrap" Orientation="Horizontal" />
+
+                    <Border Background="{ThemeResource CardBgBrush}" CornerRadius="8" Padding="12,10">
+                        <StackPanel Spacing="10">
+                            <controls:WrapPanel Orientation="Horizontal">
+                                <TextBlock Text="折算方式" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" Margin="0,0,8,8" />
+                                <ComboBox x:Name="ConvertModeBox" MinWidth="210" Margin="0,0,16,8"
+                                          VerticalAlignment="Center" SelectionChanged="OnConvertParamChanged"
+                                          AutomationProperties.AutomationId="AdvConvertModeBox">
+                                    <ComboBoxItem Content="计算结果直接作加减分" Tag="Direct" />
+                                    <ComboBoxItem Content="结果 × 系数 + 偏移" Tag="ScaleOffset" />
+                                    <ComboBoxItem Content="达到分数线加分/扣分" Tag="Threshold" />
+                                    <ComboBoxItem Content="每满 N 分加/扣 M 分" Tag="PerPoints" />
+                                </ComboBox>
+                                <TextBlock Text="缺失数据" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" Margin="0,0,8,8" />
+                                <ComboBox x:Name="MissingModeBox" MinWidth="190" Margin="0,0,16,8"
+                                          VerticalAlignment="Center" SelectionChanged="OnConvertParamChanged"
+                                          AutomationProperties.AutomationId="AdvMissingModeBox">
+                                    <ComboBoxItem Content="缺失按 0 参与计算" Tag="zero" />
+                                    <ComboBoxItem Content="忽略缺失（平均自动少算）" Tag="skip" />
+                                </ComboBox>
+                                <TextBlock Text="取整" Style="{StaticResource DeskBodyText}"
+                                           VerticalAlignment="Center" Margin="0,0,8,8" />
+                                <ComboBox x:Name="RoundModeBox" MinWidth="150" Margin="0,0,0,8"
+                                          VerticalAlignment="Center" SelectionChanged="OnConvertParamChanged"
+                                          AutomationProperties.AutomationId="AdvRoundModeBox">
+                                    <ComboBoxItem Content="四舍五入" Tag="AwayFromZero" />
+                                    <ComboBoxItem Content="向下取整" Tag="Floor" />
+                                    <ComboBoxItem Content="向上取整" Tag="Ceiling" />
+                                </ComboBox>
+                            </controls:WrapPanel>
+
+                            <controls:WrapPanel x:Name="ScaleOffsetPanel" Orientation="Horizontal" Spacing="18">
+                                <controls:NumberInput x:Name="CoeffInput" Header="系数（×）" />
+                                <controls:NumberInput x:Name="OffsetInput" Header="再加减偏移（+）" />
+                            </controls:WrapPanel>
+                            <controls:WrapPanel x:Name="ThresholdPanel" Orientation="Horizontal" Spacing="18">
+                                <controls:NumberInput x:Name="ThresholdInput" Header="分数线（≥）" />
+                                <controls:NumberInput x:Name="PassDeltaInput" Header="达标加/扣分" />
+                                <controls:NumberInput x:Name="FailDeltaInput" Header="未达标加/扣分（可负）" />
+                            </controls:WrapPanel>
+                            <controls:WrapPanel x:Name="PerPointsPanel" Orientation="Horizontal" Spacing="18">
+                                <controls:NumberInput x:Name="PerPointsInput" Header="每满多少分（N）" />
+                                <controls:NumberInput x:Name="PerBonusInput" Header="加/扣几分（M）" />
+                            </controls:WrapPanel>
+                        </StackPanel>
+                    </Border>
+
+                    <TextBlock x:Name="FormulaStatusText" Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+                    <StackPanel Orientation="Horizontal" Spacing="16">
+                        <TextBlock x:Name="DraftStatusText" Style="{StaticResource DeskSecondaryText}" />
+                        <Button Content="恢复按公式默认勾选" Style="{StaticResource DeskButton}" Height="28"
+                                FontSize="12" Click="OnResetSelectionClick" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. 核对与入账 -->
+            <Border Style="{StaticResource DeskCardBorder}">
+                <StackPanel Spacing="12">
+                    <StackPanel Spacing="2">
+                        <TextBlock Text="3. 核对结果并入账" Style="{StaticResource DeskH2Text}" />
+                        <TextBlock Text="入账会把勾选学生的加减分记入当前周期，和普通积分一样记账（会同步，可在「明细」撤销）；上面的原始表格草稿仍只留本机。"
+                                   Style="{StaticResource DeskSecondaryText}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <Grid ColumnSpacing="14">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="280" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="明细里的名称" Style="{StaticResource DeskBodyText}"
+                                   VerticalAlignment="Center" />
+                        <TextBox x:Name="BonusLabelBox" Grid.Column="1" Margin="0,0,14,0"
+                                 PlaceholderText="综合表现加分" TextChanged="OnBonusLabelChanged"
+                                 AutomationProperties.AutomationId="AdvBonusLabelBox" />
+                        <TextBlock x:Name="CurrentPeriodText" Grid.Column="2" Style="{StaticResource DeskBodyText}"
+                                   VerticalAlignment="Center" TextWrapping="Wrap" />
+                    </Grid>
+
+                    <controls:WrapPanel Orientation="Horizontal">
+                        <Button Content="全选可入账" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                Click="OnSelectAllCalcClick" AutomationProperties.AutomationId="AdvSelectAllCalcButton" />
+                        <Button Content="只勾正分" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                Click="OnSelectPositiveClick" AutomationProperties.AutomationId="AdvSelectPositiveButton" />
+                        <Button Content="全不选" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                Click="OnSelectNoneClick" AutomationProperties.AutomationId="AdvSelectNoneButton" />
+                        <Button Content="导出计算结果 Excel…" Margin="0,0,8,8" Style="{StaticResource DeskButton}"
+                                Click="OnExportClick" AutomationProperties.AutomationId="AdvExportButton" />
+                    </controls:WrapPanel>
+
+                    <TextBlock x:Name="SummaryText" Style="{StaticResource DeskBodyText}" TextWrapping="Wrap" />
+
+                    <Border BorderBrush="{ThemeResource CardStrokeBrush}" BorderThickness="1"
+                            CornerRadius="8" Padding="8">
+                        <ScrollViewer MaxHeight="430" VerticalScrollBarVisibility="Auto"
+                                      HorizontalScrollBarVisibility="Auto">
+                            <StackPanel Spacing="2">
+                                <StackPanel x:Name="ResultHeaderPanel" />
+                                <StackPanel x:Name="ResultRowsPanel" Spacing="4" />
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Border>
+
+                    <Button x:Name="ApplyButton" Content="把勾选学生入账到本周期"
+                            Style="{StaticResource DeskPrimaryButton}" HorizontalAlignment="Left"
+                            Click="OnApplyClick" AutomationProperties.AutomationId="AdvApplyButton" />
+                </StackPanel>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</Page>
